@@ -164,6 +164,19 @@ check("default: пульт/статус/карточка в слоте",
           for w in (mp.ctrl, mp.status_label, mp.meta_panel)))
 check("default: сайдбар Spotify не на экране", not mp.sp_sidebar.winfo_ismapped())
 check("default: рейка Nuclear не на экране", not mp.nu_rail.winfo_ismapped())
+# v1.3.33: пульт — вертикальная центровка распорками, ряд как был
+check("default: распорки вертикальной центровки упакованы с expand",
+      int(mp._spacer_top.pack_info()["expand"]) == 1
+      and int(mp._spacer_bot.pack_info()["expand"]) == 1)
+check("default: транспорт слева — распорки ряда не упакованы",
+      not mp._btn_spacer_l.winfo_ismapped() and not mp._btn_spacer_r.winfo_ismapped())
+check("default: транспорт прижат влево",
+      mp.prev_btn.winfo_rootx() - mp.btn_row.winfo_rootx() <= 8)
+check("default: громкость штатная (90)", mp.volume_scale.cget("length") == 90)
+check("default: EQ слайдеры штатные (60)",
+      mp.eq_bass_scale.cget("length") == 60 and mp.eq_mid_scale.cget("length") == 60)
+check("default: кнопки транспорта штатные (padx 8/14)",
+      str(mp.prev_btn.cget("padx")) == "8" and str(mp.play_btn.cget("padx")) == "14")
 
 # ============ 3. SPOTIFY ============
 print("=== 3. Вид Spotify ===")
@@ -193,6 +206,16 @@ check("spotify: notebook снят с экрана вместе со страни
 check("spotify: EQ спрятан", not mp.eq_frame.winfo_ismapped())
 check("spotify: био спрятано", not mp.meta_bio_label.winfo_ismapped())
 check("spotify: обложка на месте", mp.cover_label.winfo_ismapped())
+# v1.3.33: пульт в player-баре — транспорт по центру, громкость длиннее
+root.update()
+_btn_offset = mp.prev_btn.winfo_rootx() - mp.btn_row.winfo_rootx()
+check("spotify: транспорт по центру (распорка перед prev отодвигает ряд)",
+      mp._btn_spacer_l.winfo_ismapped() and _btn_offset > 20, str(_btn_offset))
+check("spotify: распорка ряда перед громкостью",
+      mp._btn_spacer_r.winfo_ismapped()
+      and mp._btn_spacer_r.winfo_rootx() >= mp.sleep_label.winfo_rootx())
+check("spotify: громкость длиннее (130)", mp.volume_scale.cget("length") == 130)
+check("spotify: пульт плотнее к краям бара (pady 4)", str(mp.ctrl.cget("pady")) == "4")
 # подсветка активного пункта до и после навигации
 root.update()
 btn_rec_before = mp.sp_nav["rec"]
@@ -227,6 +250,16 @@ check("nuclear: карточка и пульт в баннере",
       set(mp.nu_top.pack_slaves()) == {mp.meta_panel, mp.ctrl}, str(mp.nu_top.pack_slaves()))
 check("nuclear: панель Очереди на экране", mp.nu_queue.winfo_ismapped())
 check("nuclear: EQ показан (у Nuclear есть эквалайзер)", mp.eq_frame.winfo_ismapped())
+# v1.3.33: пульт в баннере — EQ и кнопки компактные, ряд не переполняется
+check("nuclear: EQ компактный (45/40)",
+      mp.eq_bass_scale.cget("length") == 45 and mp.eq_bass_w_scale.cget("length") == 40)
+check("nuclear: кнопки пульта плотные (padx 4/10)",
+      str(mp.prev_btn.cget("padx")) == "4" and str(mp.play_btn.cget("padx")) == "10")
+check("nuclear: громкость штатная (90)", mp.volume_scale.cget("length") == 90)
+root.update()
+check("nuclear: ряд пульта влезает по ширине баннера",
+      mp.btn_row.winfo_reqwidth() <= mp.ctrl.winfo_width(),
+      f"row {mp.btn_row.winfo_reqwidth()} > ctrl {mp.ctrl.winfo_width()}")
 check("nuclear: вкладки спрятаны — notebook не на экране",
       mp.notebook not in mp.nu_content.pack_slaves())
 check("nuclear: активная страница в слоте",
@@ -313,6 +346,13 @@ root.update()
 check("⚙ Отмена: вид прежний (spotify)", mp.layout_key == "spotify"
       and mp._layout_var.get() == "spotify")
 check("⚙ Отмена: конфиг не переписан", PERSIST.get("ui", {}).get("layout") == "spotify")
+# v1.3.33: пульт возвращается к штатной плотности в Default
+mp._apply_interface("default", save=False)
+root.update()
+check("пульт: возврат в Default — распорки ряда сняты, плотность штатная",
+      not mp._btn_spacer_l.winfo_ismapped() and str(mp.prev_btn.cget("padx")) == "8"
+      and mp.eq_bass_scale.cget("length") == 60
+      and mp.volume_scale.cget("length") == 90)
 
 # ============ 6. КНОПКА 🖼 И МЕНЮ ============
 print("=== 6. Кнопка 🖼 ===")
@@ -356,9 +396,10 @@ check("меню: выбор через переменную", all(i["variable"] 
 # ============ 7. GUARD'Ы, ТЕМА, ЛИРИКА ============
 print("=== 7. Guard'ы и темы ===")
 before = mp.layout_key
+persist_before = PERSIST.get("ui", {}).get("layout")
 mp._apply_interface("junk_key", save=True)
 check("неизвестный ключ игнорируется", mp.layout_key == before
-      and PERSIST.get("ui", {}).get("layout") == before)
+      and PERSIST.get("ui", {}).get("layout") == persist_before)
 # смена темы под Nuclear: хуки оболочек (навигация/очередь) не падают
 mp._apply_interface("nuclear", save=False)
 root.update()

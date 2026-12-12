@@ -136,7 +136,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.3.32"
+VERSION = "1.3.33"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -1849,6 +1849,15 @@ class LRed:
         right = self._reg(tk.Frame(ctrl, bg=COLORS["bg"]), bg="bg")
         right.pack(fill=tk.BOTH, expand=True)
 
+        # Вертикальная центровка пульта (v1.3.33): в Spotify/Nuclear пульт
+        # получает fill=BOTH, а высоту бару задаёт карточка — без распорок
+        # содержимое липло к верхней кромке и мёртвое место внизу выглядело
+        # сломанным. Распорки делят лишнюю высоту пополам над и под
+        # содержимым; в Default у пульта естественная высота и они
+        # схлопываются в ноль — прежний вид не меняется.
+        self._spacer_top = self._reg(tk.Frame(right, bg=COLORS["bg"]), bg="bg")
+        self._spacer_top.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
         prog = self._reg(tk.Frame(right, bg=COLORS["bg"]), bg="bg")
         prog.pack(fill=tk.X)
         self.progress_label = self._reg(tk.Label(prog, text="0:00 / 0:00", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
@@ -1861,6 +1870,10 @@ class LRed:
 
         btn_row = self._reg(tk.Frame(right, bg=COLORS["bg"]), bg="bg")
         btn_row.pack(fill=tk.X, pady=(8, 0))
+        self.btn_row = btn_row  # цель для распорок транспортного ряда (_apply_interface)
+        # Нижняя распорка вертикальной центровки — парная к _spacer_top.
+        self._spacer_bot = self._reg(tk.Frame(right, bg=COLORS["bg"]), bg="bg")
+        self._spacer_bot.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
         self.prev_btn = self._make_fa_btn(btn_row, FA["prev"], self.play_prev, font=self.fa_font_big)
         self.prev_btn.pack(side=tk.LEFT, padx=(0, 4))
@@ -1900,6 +1913,7 @@ class LRed:
         self.sleep_label.pack(side=tk.LEFT, padx=(4, 0))
 
         vol = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
+        self._vol_frame = vol  # цель горизонтальной распорки ряда (_apply_interface)
         vol.pack(side=tk.RIGHT)
         vol_icon = self._reg(tk.Label(vol, text=FA["volume"], bg=COLORS["bg"], fg=COLORS["fg_secondary"],
                             font=self.fa_font_small), bg="bg", fg="fg_secondary")
@@ -1913,6 +1927,12 @@ class LRed:
                                      bd=0),
                                      bg="bg", fg="fg_secondary", troughcolor="bg_tertiary", activebackground="accent")
         self.volume_scale.pack(side=tk.LEFT, padx=(6, 0))
+
+        # Горизонтальные распорки транспортного ряда (v1.3.33): в Spotify
+        # упаковываются с expand до prev_btn и до громкости — ряд встаёт по
+        # центру player-бара, как в веб-плеере. В Default/Nuclear не упакованы.
+        self._btn_spacer_l = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
+        self._btn_spacer_r = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
 
         # ===== 3-BAND EQUALIZER =====
         self.eq_frame = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
@@ -5875,6 +5895,15 @@ class LRed:
         if 0 <= idx < len(self.current_results or []):
             self.play_track(idx)
 
+    def _ctrl_compact(self, on):
+        """Плотный пульт (v1.3.33, вид Nuclear): внутренние padx кнопок
+        транспорта ужимаются, чтобы ряд «кнопки + EQ + громкость» влезал
+        в баннер по ширине. on=False — штатные отступы Default/Spotify."""
+        for b in (self.prev_btn, self.rewind_btn, self.forward_btn, self.next_btn,
+                  self.repeat_btn, self.shuffle_btn, self.stop_btn, self.sleep_btn):
+            b.configure(padx=4 if on else 8)
+        self.play_btn.configure(padx=10 if on else 14)
+
     def _apply_interface(self, key, save=True):
         """Применяет вид интерфейса (v1.3.32): три настоящие раскладки на одних
         виджетах. Каждый вид — своя упаковка notebook/карточки/пульта и набор
@@ -5916,6 +5945,40 @@ class LRed:
         self.eq_frame.pack_forget()
         if spec["eq"]:
             self.eq_frame.pack(side=tk.RIGHT, padx=(0, 8))
+        # --- пульт по видам (v1.3.33): вертикальная центровка уже задана
+        # распорками внутри пульта; здесь — горизонталь ряда и плотность.
+        if key == "spotify":
+            # транспортный ряд по центру, как в веб-плеере: распорки с expand
+            # до prev_btn и до громкости делят свободную ширину пополам;
+            # громкость длиннее, пульт плотнее к краям player-бара
+            self._btn_spacer_l.pack(before=self.prev_btn, side=tk.LEFT, expand=True)
+            self._btn_spacer_r.pack(before=self._vol_frame, side=tk.LEFT, expand=True)
+            self.volume_scale.configure(length=130)
+            self.ctrl.configure(pady=4)
+        else:
+            self._btn_spacer_l.pack_forget()
+            self._btn_spacer_r.pack_forget()
+            self.volume_scale.configure(length=90)
+            self.ctrl.configure(pady=10)
+        if key == "nuclear":
+            # баннер уже окна Default: EQ и кнопки компактнее, иначе ряд
+            # «кнопки + EQ + громкость» на реальных шрифтах Windows не влезает
+            # по ширине и громкость/хвост EQ обрезались
+            self.eq_bass_scale.configure(length=45)
+            self.eq_bass_freq_scale.configure(length=45)
+            self.eq_bass_w_scale.configure(length=40)
+            self.eq_mid_scale.configure(length=45)
+            self.eq_treble_scale.configure(length=45)
+            self.eq_preset_combo.configure(width=8)
+            self._ctrl_compact(True)
+        else:
+            self.eq_bass_scale.configure(length=60)
+            self.eq_bass_freq_scale.configure(length=60)
+            self.eq_bass_w_scale.configure(length=50)
+            self.eq_mid_scale.configure(length=60)
+            self.eq_treble_scale.configure(length=60)
+            self.eq_preset_combo.configure(width=10)
+            self._ctrl_compact(False)
         # --- вкладки: в Default видны, в Spotify/Nuclear навигация из сайдбара.
         # Notebook в этих видах вообще не показывается — активная страница
         # кладётся в слот напрямую (_show_tab_page), заголовков нет вовсе.

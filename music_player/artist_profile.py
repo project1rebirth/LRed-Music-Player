@@ -20,6 +20,8 @@
     путём, что и любую очередь (play_track).
 """
 
+from concurrent.futures import ThreadPoolExecutor
+
 from utils import log_error
 
 # Ключи причин отказа (i18n-ключи в main.py)
@@ -118,7 +120,14 @@ class ArtistProfiles:
     def _fallback_by_name(self, artist, limit=50):
         """Поиск треков артиста ПО ИМЕНИ на источниках, независимых от
         источника семени (FALLBACK_CHAIN). Грубая проверка совпадения имени
-        отсекает однофамильцев; дедуп по (source, id); ничего не бросает."""
+        отсекает однофамильцев; дедуп по (source, id); ничего не бросает.
+
+        v1.3.34: источники спрашиваются ПАРАЛЛЕЛЬНО — раньше по очереди,
+        и каждый заблокированный/тормозящий источник (РКН-блок, бот-стена)
+        добавлял свои 15-60с: окно профиля висело пустым минутами. Теперь
+        ожидание = самый медленный источник, а не сумма всех. Результат
+        сливается в порядке цепочки; треки с ТОЧНЫМ совпадением имени идут
+        первыми (подстрочные «Nirvana Tribute» отодвигаются в хвост)."""
         if not artist:
             return []
         a_low = artist.strip().lower()
@@ -128,30 +137,38 @@ class ArtistProfiles:
             "ccmixter": self.cc_api,
             "itunes": self.it_api,
         }
-        out, seen = [], set()
+        sources = [src for src in FALLBACK_CHAIN
+                   if callable(getattr(apis.get(src), "search", None))]
+        by_source = {}
+        if sources:
+            with ThreadPoolExecutor(max_workers=len(sources)) as ex:
+                futs = {src: ex.submit(self._safe_name_search, apis[src], artist)
+                        for src in sources}
+                for src, fut in futs.items():
+                    by_source[src] = fut.result()
+        exact, partial, seen = [], [], set()
         for src in FALLBACK_CHAIN:
-            search = getattr(apis.get(src), "search", None)
-            if not callable(search):
-                continue
-            try:
-                cands = search(artist, limit=25) or []
-            except Exception as e:
-                log_error(f"Профиль: фолбэк-поиск [{src}]", e)
-                continue
-            for t in cands:
+            for t in by_source.get(src, []):
                 if not isinstance(t, dict) or not t.get("id") or not t.get("title"):
                     continue
                 k = (t.get("source"), str(t.get("id")))
                 if k in seen:
                     continue
                 name = str(t.get("artist") or "").strip().lower()
-                if a_low not in name and name not in a_low:
+                if a_low != name and a_low not in name and name not in a_low:
                     continue
                 seen.add(k)
-                out.append(t)
-            if len(out) >= limit:
-                break
-        return out[:limit]
+                (exact if a_low == name else partial).append(t)
+        return (exact + partial)[:limit]
+
+    @staticmethod
+    def _safe_name_search(api, artist):
+        """Поиск по имени одного источника без исключений (для пула потоков)."""
+        try:
+            return api.search(artist, limit=25) or []
+        except Exception as e:
+            log_error("Профиль: фолбэк-поиск", e)
+            return []
 
     # ---------- источники ----------
 

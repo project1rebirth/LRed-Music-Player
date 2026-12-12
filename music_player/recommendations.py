@@ -18,6 +18,7 @@
 """
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from utils import log_error
 
 # TTL кэша ленты в секундах (перевход на вкладку не дёргает сеть)
@@ -30,6 +31,8 @@ SEED_CANDIDATES = 5
 # Сколько трендов/андиграунда запрашивать
 TRENDING_FETCH = 24
 UNDERGROUND_FETCH = 8
+# v1.3.34: ширина параллельного сбора (семена + тренды + андиграунд)
+FEED_POOL = 6
 
 
 class RecommendationsFeed:
@@ -120,35 +123,68 @@ class RecommendationsFeed:
                 added += 1
             return added
 
-        # 1) Персональные пункты по семенам
-        for seed in (seeds or [])[:MAX_SEEDS]:
-            cands, base = self._seed_candidates(seed)
-            if cands:
-                artist = (seed.get("artist") or "").strip()
-                title = (seed.get("title") or "").strip()
-                # Причина — по самому семени: «Похоже на: Artist — Title»
-                label = f"{artist} — {title}" if artist else title
-                push(cands, (base, label))
+        # 1-3) Вся сеть — ПАРАЛЛЕЛЬНО (v1.3.34). Раньше: до 4 семян × (SC
+        # related -> Audius -> HearThis) строго по очереди, потом тренды,
+        # потом андиграунд — на медленных/заблокированных источниках сборка
+        # ленты занимала минуты («рекомендации косо работают»). Теперь все
+        # независимые запросы уходят одновременно; порядок блоков ленты
+        # (семена в исходном порядке -> тренды -> андиграунд) сохраняется
+        # при слиянии уже готовых результатов.
+        seeds_list = list((seeds or [])[:MAX_SEEDS])
+        trend_err = under_err = None
+        trend_tracks = under_tracks = []
+        with ThreadPoolExecutor(max_workers=FEED_POOL) as ex:
+            seed_futs = [(s, ex.submit(self._seed_candidates, s)) for s in seeds_list]
+            trend_fut = ex.submit(self._safe_trending, genre, time_range) \
+                if self.au_api else None
+            under_fut = ex.submit(self._safe_underground) if self.au_api else None
+
+            for seed, fut in seed_futs:
+                try:
+                    cands, base = fut.result()
+                except Exception as e:          # _seed_candidates не бросает, но подстрахуемся
+                    log_error("Лента: семя", e)
+                    continue
+                if cands:
+                    artist = (seed.get("artist") or "").strip()
+                    title = (seed.get("title") or "").strip()
+                    # Причина — по самому семени: «Похоже на: Artist — Title»
+                    label = f"{artist} — {title}" if artist else title
+                    push(cands, (base, label))
+
+            if trend_fut is not None:
+                trend_tracks, trend_err = trend_fut.result()
+            if under_fut is not None:
+                under_tracks, under_err = under_fut.result()
+
+        if trend_err:
+            self.last_errors.append(trend_err)
+        if under_err:
+            self.last_errors.append(under_err)
 
         # 2) Тренды Audius (фильтр жанра/периода)
-        if self.au_api:
-            try:
-                push(self.au_api.trending(genre=genre, time_range=time_range,
-                                          limit=TRENDING_FETCH), ("trend", ""))
-            except Exception as e:
-                log_error("Лента: тренды Audius", e)
-                self.last_errors.append("audius trending")
-
+        push(trend_tracks, ("trend", ""))
         # 3) Андиграунд — добор свежих имён
-        if self.au_api:
-            try:
-                push(self.au_api.underground(limit=UNDERGROUND_FETCH),
-                     ("underground", ""))
-            except Exception as e:
-                log_error("Лента: андиграунд Audius", e)
-                self.last_errors.append("audius underground")
+        push(under_tracks, ("underground", ""))
 
         return feed
+
+    def _safe_trending(self, genre, time_range):
+        """Тренды Audius без исключений (для пула потоков): (треки, ошибка)."""
+        try:
+            return self.au_api.trending(genre=genre, time_range=time_range,
+                                        limit=TRENDING_FETCH), None
+        except Exception as e:
+            log_error("Лента: тренды Audius", e)
+            return [], "audius trending"
+
+    def _safe_underground(self):
+        """Андиграунд Audius без исключений (для пула потоков)."""
+        try:
+            return self.au_api.underground(limit=UNDERGROUND_FETCH), None
+        except Exception as e:
+            log_error("Лента: андиграунд Audius", e)
+            return [], "audius underground"
 
     def _seed_candidates(self, seed):
         """Кандидаты «похожего» для семени. Возвращает (треки, i18n-ключ причины).

@@ -11,6 +11,7 @@ import threading
 import requests
 import subprocess
 from urllib.parse import urljoin
+from concurrent.futures import ThreadPoolExecutor
 import pygame
 from pygame import mixer
 from imageio_ffmpeg import get_ffmpeg_exe
@@ -18,6 +19,10 @@ from utils import log_info, log_error, cleanup_cache, CANCELLED
 
 MIN_SIZE = 100 * 1024  # 30-сек превью (iTunes/Deezer) весят 200-950 KB — порог в 1 MB отбраковывал их легально!
 CHUNK_SIZE = 4 * 1024 * 1024
+# v1.3.34: ширина окна параллельной скачки HLS-сегментов. CDN душат каждое
+# соединение по отдельности — восемь соединений вместо одного качают трек
+# кратно быстрее; окно ограничивает память (8 сегментов × ~0.5 MB ≈ 4 MB).
+HLS_WINDOW = 8
 # Файлы больше этого размера НЕ декодируем через mixer.Sound: он распаковывает
 # ВЕСЬ файл в ОЗУ (PCM в 10+ раз больше файла). 5 MB mp3 -> ~25 MB PCM — потолок.
 # Всё остальное пробуем через ffmpeg (проб не грузит аудио в память).
@@ -683,31 +688,31 @@ class AudioPlayer:
                 return False
 
             total = len(segments)
-            log_info(f"[HLS] Сегментов: {total}")
+            log_info(f"[HLS] Сегментов: {total} (окно {HLS_WINDOW} параллельно)")
             written = 0
             cancelled = False
+
+            # v1.3.34: сегменты качаются ПАРАЛЛЕЛЬНО окном из HLS_WINDOW,
+            # в файл пишутся СТРОГО ПО ПОРЯДКУ (executor.map сохраняет порядок).
+            # Раньше сегменты шли по одному: перегруженный/придушенный CDN
+            # на каждое соединение — трек собирался часами.
+            def _fetch_segment(seg_url):
+                r = self._session.get(seg_url, headers=headers, timeout=30, stream=True)
+                if r.status_code not in (200, 206):
+                    r.close()
+                    return None
+                data = r.content      # сегмент мал (сотни KB) — целиком в память
+                r.close()
+                return data
+
             # Атомарная сборка: пишем в .part и переименовываем только при
             # успехе — если процесс убит посреди сборки (диспетчер задач,
             # выключение), в кэше не останется битого «готового» файла.
             part_path = file_path + ".part"
             with open(part_path, "wb") as f:
-                for i, seg_url in enumerate(segments):
-                    if cancel_check is not None:
-                        try:
-                            if cancel_check():
-                                cancelled = True
-                                break
-                        except Exception:
-                            pass
-                    r = self._session.get(seg_url, headers=headers, timeout=30, stream=True)
-                    # 206 Partial Content — нормальный ответ: в заголовках плеера
-                    # есть Range: bytes=0-, сервер честно отдаёт «частичное» содержимое
-                    if r.status_code not in (200, 206):
-                        log_error(f"[HLS] сегмент {i + 1}/{total}: HTTP {r.status_code}")
-                        r.close()
-                        self._safe_remove(part_path)
-                        return False
-                    for chunk in r.iter_content(chunk_size=CHUNK_SIZE):
+                with ThreadPoolExecutor(max_workers=HLS_WINDOW) as pool:
+                    for start in range(0, total, HLS_WINDOW):
+                        # Отмена между окнами: пользователь выбрал другой трек
                         if cancel_check is not None:
                             try:
                                 if cancel_check():
@@ -715,17 +720,28 @@ class AudioPlayer:
                                     break
                             except Exception:
                                 pass
-                        if chunk:
-                            f.write(chunk)
-                            written += len(chunk)
+                        window = segments[start:start + HLS_WINDOW]
+                        datas = list(pool.map(_fetch_segment, window))
+                        bad = next((i for i, d in enumerate(datas) if d is None), None)
+                        if bad is not None:
+                            log_error(f"[HLS] сегмент {start + bad + 1}/{total}: HTTP ошибка")
+                            self._safe_remove(part_path)
+                            return False
+                        for d in datas:
+                            f.write(d)
+                            written += len(d)
                             if progress_callback:
                                 try:
                                     progress_callback(written)
                                 except Exception:
                                     pass
-                    r.close()
-                    if cancelled:
-                        break
+                        if cancel_check is not None:
+                            try:
+                                if cancel_check():
+                                    cancelled = True
+                                    break
+                            except Exception:
+                                pass
 
             if cancelled:
                 log_info("[HLS] Отменено (выбран другой трек)")

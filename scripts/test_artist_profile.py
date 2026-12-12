@@ -499,6 +499,33 @@ tracks, reason = ap_fb7.get_tracks({"source": "soundcloud", "artist_id": 5, "art
 check("fb: au/hh упали -> спасает ccMixter", tracks and tracks[0].get("source") == "ccmixter"
       and reason is None, f"reason={reason} tracks={tracks[:1]}")
 
+# v1.3.34: фолбэк-источники спрашиваются ПАРАЛЛЕЛЬНО
+import time as _time
+
+
+class SlowSearchAPI(FakeSearchAPI):
+    """FakeSearchAPI с задержкой «сети» 0.3с (имитация блокировки/тормозов)."""
+    def search(self, query, limit=20):
+        _time.sleep(0.3)
+        return super().search(query, limit=limit)
+
+
+slow_fb = make_fb(au=SlowSearchAPI([trk(20, "audius", artist="Nirvana")]),
+                  hh=SlowSearchAPI([trk(21, "hearthis", artist="Nirvana")]),
+                  cc=SlowSearchAPI([trk(22, "ccmixter", artist="nirvana-cc")]),
+                  it=SlowSearchAPI([trk(23, "itunes", artist="Nirvana")]))
+t0 = _time.monotonic()
+fb_tracks, fb_reason = slow_fb.get_tracks({"source": "soundcloud", "artist_id": 5,
+                                           "artist": "Nirvana"}, limit=20)
+fb_elapsed = _time.monotonic() - t0
+# последовательная цепочка = 4 × 0.3с = 1.2с+; параллельная ≈ 0.3-0.6с
+check("fb: фолбэк идёт параллельно (<1.2с на 4 медленных источниках)",
+      fb_elapsed < 1.2 and len(fb_tracks) == 4, f"{fb_elapsed:.2f}s")
+check("fb: точное совпадение имени впереди подстрочных",
+      [t["source"] for t in fb_tracks[:3]] == ["audius", "hearthis", "itunes"]
+      and fb_tracks[-1]["source"] == "ccmixter",
+      str([(t["source"], t["artist"]) for t in fb_tracks]))
+
 tracks, reason = ap_fb.get_tracks({"source": "soundcloud", "artist_id": 5})
 check("fb: нет имени -> прежний REASON_ERROR", tracks == [] and reason == REASON_ERROR, str(reason))
 tracks, reason = ap_fb.get_tracks({"source": "bandcamp", "artist": "Nirvana"})

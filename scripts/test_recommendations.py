@@ -202,6 +202,57 @@ check("история: персонализация по истории рабо
       any("Hist Artist" in str(c[1]) for c in au_hist.calls if c[0] == "search"),
       str(au_hist.calls)[:120])
 
+# v1.3.34: параллельная сборка — сеть уходит одновременно, порядок ленты
+# сохраняется (семена в исходном порядке -> тренды -> андиграунд),
+# ожидание = самый медленный запрос, а не сумма всех.
+import threading as _th
+
+class SlowAU(FakeAU):
+    """Каждый ответ «сети» — 0.3с (имитация медленного/душеного источника);
+    поиск возвращает УНИКАЛЬНЫЕ треки на каждое семя (иначе дедуп схлопнет
+    персональный блок и порядок не проверить)."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._lock = _th.Lock()
+        self._search_n = 0
+
+    def _slow(self):
+        time.sleep(0.3)
+
+    def trending(self, genre=None, time_range="week", limit=20):
+        self._slow()
+        return super().trending(genre=genre, time_range=time_range, limit=limit)
+
+    def underground(self, limit=10):
+        self._slow()
+        return super().underground(limit=limit)
+
+    def search(self, q, limit=20):
+        self._slow()
+        with self._lock:
+            base = self._search_n
+            self._search_n += 1
+        return [trk(5000 + base * 2 + i, artist=q) for i in range(2)]
+
+slow_au = SlowAU()
+fslow = RecommendationsFeed(au_api=slow_au)
+slow_seeds = [trk(3000 + i, artist=f"Slow{i}") for i in range(4)]
+t0 = time.monotonic()
+slow_feed = fslow.get_feed(seeds=slow_seeds, limit=32)
+elapsed = time.monotonic() - t0
+# последовательная сборка = 4 семени + тренды + андиграунд = 6 × 0.3с = 1.8с+;
+# параллельная = ~0.3-0.6с. Порог 1.2с ловит регресс к последовательности.
+check("v1334: сборка идёт параллельно (<1.2с на 6 медленных запросах)",
+      elapsed < 1.2, f"{elapsed:.2f}s")
+order = [t["reason"][0] for t in slow_feed]
+check("v1334: порядок ленты сохранён (similar×семена -> trend -> underground)",
+      order[:8] == ["similar"] * 8 and order[8] == "trend"
+      and order[-1] == "underground", str(order[:10]))
+labels = [t["reason"][1] for t in slow_feed[:8]]
+check("v1334: семена в ленте в исходном порядке",
+      all(f"Slow{i // 2} — " in labels[i] for i in range(8)), str(labels))
+
 # Парсинг Audius trending (мок _request): параметры и поля трека
 class MockReq(AudiusAPI):
     def __init__(self):

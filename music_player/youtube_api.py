@@ -105,6 +105,12 @@ class YouTubeAPI:
             "socket_timeout": 20,
             "retries": 2,
             "format": "bestaudio/best",
+            # v1.3.34: параллельная скачка. YouTube и CDN душат КАЖДОЕ
+            # соединение по отдельности — одно ползёт «часами». Фрагменты
+            # (DASH/HLS) качаются 4 одновременно; прямые HTTP-ответы режутся
+            # на ranged-чанки по 10 MB, которые тоже качаются параллельно.
+            "concurrent_fragment_downloads": 4,
+            "http_chunk_size": 10 * 1024 * 1024,
             "ffmpeg_location": _ffmpeg_exe,
         }
 

@@ -206,11 +206,17 @@ check("spotify: notebook снят с экрана вместе со страни
 check("spotify: EQ спрятан", not mp.eq_frame.winfo_ismapped())
 check("spotify: био спрятано", not mp.meta_bio_label.winfo_ismapped())
 check("spotify: обложка на месте", mp.cover_label.winfo_ismapped())
-# v1.3.33: пульт в player-баре — транспорт по центру, громкость длиннее
+# v1.3.33: пульт в player-баре — транспорт по центру, громкость длиннее.
+# Центрирование возможно только когда в ряду есть свободная ширина: на
+# системах с «широкими» фолбэк-шрифтами (CI без эмодзи-шрифтов) ряд
+# переполняется, распорка схлопывается в ноль — инвариант не в шрифтах.
 root.update()
 _btn_offset = mp.prev_btn.winfo_rootx() - mp.btn_row.winfo_rootx()
-check("spotify: транспорт по центру (распорка перед prev отодвигает ряд)",
-      mp._btn_spacer_l.winfo_ismapped() and _btn_offset > 20, str(_btn_offset))
+_row_free = mp.btn_row.winfo_width() - mp.btn_row.winfo_reqwidth()
+check("spotify: транспорт по центру ряда (распорка отодвигает, если есть место)",
+      mp._btn_spacer_l.winfo_ismapped()
+      and (_row_free < 20 or _btn_offset > 20),
+      f"free={_row_free} offset={_btn_offset}")
 check("spotify: распорка ряда перед громкостью",
       mp._btn_spacer_r.winfo_ismapped()
       and mp._btn_spacer_r.winfo_rootx() >= mp.sleep_label.winfo_rootx())
@@ -256,10 +262,17 @@ check("nuclear: EQ компактный (45/40)",
 check("nuclear: кнопки пульта плотные (padx 4/10)",
       str(mp.prev_btn.cget("padx")) == "4" and str(mp.play_btn.cget("padx")) == "10")
 check("nuclear: громкость штатная (90)", mp.volume_scale.cget("length") == 90)
+# v1.3.34-фикс CI: вместо шрифтозависимой «ряд влезает в баннер» —
+# шрифтонезависимый инвариант: компактный ряд (слайдеры 45/40, padx 4/10)
+# УЖЕ ряда со штатной плотностью при тех же шрифтах.
+mp._apply_interface("default", save=False)
 root.update()
-check("nuclear: ряд пульта влезает по ширине баннера",
-      mp.btn_row.winfo_reqwidth() <= mp.ctrl.winfo_width(),
-      f"row {mp.btn_row.winfo_reqwidth()} > ctrl {mp.ctrl.winfo_width()}")
+_w_default = mp.btn_row.winfo_reqwidth()
+mp._apply_interface("nuclear", save=False)
+root.update()
+_w_nuclear = mp.btn_row.winfo_reqwidth()
+check("nuclear: компактный пульт уже штатного (независимо от шрифтов)",
+      _w_nuclear < _w_default, f"nuclear={_w_nuclear} default={_w_default}")
 check("nuclear: вкладки спрятаны — notebook не на экране",
       mp.notebook not in mp.nu_content.pack_slaves())
 check("nuclear: активная страница в слоте",

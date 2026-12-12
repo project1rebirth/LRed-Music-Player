@@ -38,9 +38,18 @@ jobs:
       - name: Build portable EXE
         run: pyinstaller --noconfirm --clean packaging/music_player.spec
 
-      - name: Zip portable folder
+      - name: Pack portable folder (zip + 7z, максимальное сжатие — ассет качается быстрее)
         shell: pwsh
-        run: Compress-Archive -Path dist/LRed/* -DestinationPath "dist/LRed_v${{ steps.ver.outputs.version }}_win64_portable.zip" -Force
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          # Имя zip прежнее — прямые ссылки и зеркала продолжают работать.
+          # Compress-Archive жмёт дефолтным deflate; 7z -mx=9 (deflate, mfb=258,
+          # mpass=15) выжимает те же файлы заметно сильнее без смены формата.
+          7z a -tzip -mx=9 -mfb=258 -mpass=15 "dist/LRed_v${v}_win64_portable.zip" dist/LRed/* | Out-Null
+          # Solid-LZMA (.7z): на DLL/exe/тк-данных ещё ~20% к zip. Распаковка:
+          # 7-Zip, WinRAR или Проводник Windows 11 (поддержка 7z встроена с 23H2).
+          7z a -t7z -mx=9 -mfb=273 -ms=on "dist/LRed_v${v}_win64_portable.7z" dist/LRed/* | Out-Null
+          Get-ChildItem "dist/LRed_v${v}_win64_portable.*" | ForEach-Object { Write-Host ("{0} = {1} MB" -f $_.Name, [math]::Round($_.Length/1MB,1)) }
 
       - name: Attach to release
         uses: softprops/action-gh-release@v2
@@ -48,5 +57,5 @@ jobs:
           # Явный тег: и при пуше тега, и при workflow_dispatch (где
           # GITHUB_REF — ветка main, а не тег) релиз v<version> один и тот же.
           tag_name: v${{ steps.ver.outputs.version }}
-          files: dist/LRed_*_win64_portable.zip
+          files: dist/LRed_*_win64_portable.*
           fail_on_unmatched_files: true

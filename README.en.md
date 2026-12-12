@@ -16,6 +16,24 @@
 - **Via winget** (once the PR lands): `winget install Project1Rebirth.LRed`
 - **Via scoop**: `scoop bucket add extras && scoop install lred` (once the PR lands)
 
+### GitHub downloads taking forever? Use a mirror
+
+Some ISPs throttle the route to GitHub's CDN — a 75 MB file crawls at 20–50 KB/s. A mirror proxies **the same file** and saturates your line even on throttled routes. Take the direct release link from the [Releases](https://github.com/project1rebirth/LRed-Music-Player/releases/latest) page (`LRed_vX.Y.Z_win64_portable.zip`) and prepend one of these mirrors (verified by downloading this release for real):
+
+| Mirror | Prefix |
+|---|---|
+| gh-proxy | `https://gh-proxy.com/` |
+| ghfast | `https://ghfast.top/` |
+| ghproxy.net | `https://ghproxy.net/` |
+
+Example for v1.3.34 (prefix + direct link):
+
+```
+https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.34/LRed_v1.3.34_win64_portable.zip
+```
+
+Mirrors are third-party services; the file is untouched. If a mirror is down, try another or the direct link. Since v1.3.35 releases also ship a `.7z` (solid-LZMA, ~20% smaller than the zip) — extractable with 7-Zip, WinRAR or Windows 11 Explorer.
+
 ## Screenshots
 
 | Search (8 sources) | Spotify-style synced lyrics |

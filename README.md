@@ -16,6 +16,24 @@
 - **Через winget** (когда PR примут): `winget install Project1Rebirth.LRed`
 - **Через scoop**: `scoop bucket add extras && scoop install lred` (когда PR примут)
 
+### GitHub качается часами? Зеркало ускорит в разы
+
+Часть провайдеров душит маршрут до CDN GitHub — файл 75 MB ползёт на 20–50 KB/s. Зеркало проксирует **тот же файл** и на задушенных провайдерах качает на полной скорости. Возьми прямую ссылку на релиз (страница [Releases](https://github.com/project1rebirth/LRed-Music-Player/releases/latest), файл `LRed_vX.Y.Z_win64_portable.zip`) и добавь префикс одного из зеркал (проверены живой докачкой этого релиза):
+
+| Зеркало | Префикс |
+|---|---|
+| gh-proxy | `https://gh-proxy.com/` |
+| ghfast | `https://ghfast.top/` |
+| ghproxy.net | `https://ghproxy.net/` |
+
+Пример для v1.3.34 (префикс + прямая ссылка):
+
+```
+https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.34/LRed_v1.3.34_win64_portable.zip
+```
+
+Зеркала — сторонние сервисы, файл не меняется. Если зеркало молчит, пробуй другое или прямую ссылку. С v1.3.35 в релизах будет и `.7z` (solid-LZMA, на ~20% меньше zip) — распакует 7-Zip, WinRAR или Проводник Windows 11.
+
 ## Скриншоты
 
 | Поиск (8 источников) | Текст песни как в Spotify |

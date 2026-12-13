@@ -2,7 +2,7 @@
 
 [Русский](README.md)
 
-![Version](https://img.shields.io/badge/version-1.3.32-orange)
+![Version](https://img.shields.io/badge/version-1.3.35-orange)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Tests](https://img.shields.io/badge/tests-800%2B%20checks-brightgreen)
@@ -26,13 +26,13 @@ Some ISPs throttle the route to GitHub's CDN — a 75 MB file crawls at 20–50 
 | ghfast | `https://ghfast.top/` |
 | ghproxy.net | `https://ghproxy.net/` |
 
-Example for v1.3.34 (prefix + direct link):
+Example for v1.3.35 (prefix + direct link):
 
 ```
-https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.34/LRed_v1.3.34_win64_portable.zip
+https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.35/LRed_v1.3.35_win64_portable.zip
 ```
 
-Mirrors are third-party services; the file is untouched. If a mirror is down, try another or the direct link. Since v1.3.35 releases also ship a `.7z` (solid-LZMA, ~20% smaller than the zip) — extractable with 7-Zip, WinRAR or Windows 11 Explorer.
+Mirrors are third-party services; the file is untouched. If a mirror is down, try another or the direct link. Releases since v1.3.34 also ship a `.7z` (solid-LZMA, a third smaller than the zip) — extractable with 7-Zip, WinRAR or Windows 11 Explorer.
 
 ## Screenshots
 

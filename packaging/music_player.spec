@@ -34,6 +34,10 @@ a = Analysis(
     excludes=[
         "matplotlib", "numpy", "IPython", "pytest",
         "PyQt5", "PyQt6", "PySide2", "PySide6", "scipy", "pandas",
+        # PIL._avif — 7.9 MB (libavif+dav1d+aom внутри pyd): плеер грузит только
+        # jpg/png/webp обложки, AVIF-декодер в сборку не тащим. Pillow сканирует
+        # кодеки молча (ImportError -> AVIF просто не поддерживается).
+        "PIL._avif",
     ],
     noarchive=False,
 )

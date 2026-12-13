@@ -4,7 +4,10 @@ Pillow>=9.0.0
 pygame>=2.1.0
 # Минимум для надёжного поиска YouTube (старые версии молча отдают пустую выдачу)
 yt-dlp>=2025.6.1
-imageio-ffmpeg>=0.4.9
+# ПИН РАЗМЕРА: 0.8.x тянет ffmpeg v9 (105 MB exe -> zip/7z раздуваются, релиз
+# качается в разы дольше). 0.6.0 несёт ffmpeg 7.1 (87 MB) — современный для
+# yt-dlp (DASH/HLS, libmp3lame, equalizer/alimiter), но не будущий v10/v11.
+imageio-ffmpeg==0.6.0
 
 # Опционально
 pystray>=0.19.0

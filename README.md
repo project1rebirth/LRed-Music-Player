@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-![Версия](https://img.shields.io/badge/версия-1.3.34-orange)
+![Версия](https://img.shields.io/badge/версия-1.3.35-orange)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![Лицензия](https://img.shields.io/badge/лицензия-MIT-green)
 ![Тесты](https://img.shields.io/badge/тесты-800%2B%20проверок-brightgreen)
@@ -26,13 +26,13 @@
 | ghfast | `https://ghfast.top/` |
 | ghproxy.net | `https://ghproxy.net/` |
 
-Пример для v1.3.34 (префикс + прямая ссылка):
+Пример для v1.3.35 (префикс + прямая ссылка):
 
 ```
-https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.34/LRed_v1.3.34_win64_portable.zip
+https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.35/LRed_v1.3.35_win64_portable.zip
 ```
 
-Зеркала — сторонние сервисы, файл не меняется. Если зеркало молчит, пробуй другое или прямую ссылку. С v1.3.35 в релизах будет и `.7z` (solid-LZMA, на ~20% меньше zip) — распакует 7-Zip, WinRAR или Проводник Windows 11.
+Зеркала — сторонние сервисы, файл не меняется. Если зеркало молчит, пробуй другое или прямую ссылку. В релизах с v1.3.34 есть и `.7z` (solid-LZMA, на треть меньше zip) — распакует 7-Zip, WinRAR или Проводник Windows 11.
 
 ## Скриншоты
 

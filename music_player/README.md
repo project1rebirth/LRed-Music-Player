@@ -28,6 +28,14 @@
 - **Окно «О треке»** — ПКМ по треку в поиске или в избранном: альбом, год, жанр, длительность, обложка 160px, полная биография, кнопка «Воспроизвести».
 - **Тултип строки** — наведите курсор на трек в списке: «Альбом • Год • Жанр» без сетевых запросов.
 
+## Что нового в v1.3.36 (сборки под Linux и macOS — включая ARM)
+- **Пять сборок из одного тега** — Windows (zip/.7z как были), **Linux x86_64 tar.gz** (контейнер ubuntu:22.04 → бинарник против glibc 2.35: Ubuntu 22.04+/Debian 12+/Fedora 36+), **Linux ARM64 tar.gz** (бесплатный раннер ubuntu-24.04-arm: RPi 5/SBC), **macOS Apple Silicon .app** (macos-14) и **macOS Intel .app** (macos-13 — последний Intel-раннер). Релиз создаёт джоба prepare заранее — четыре attach-шага не дерутся за создание release.
+- **Один spec на все ОС** (`packaging/music_player.spec`, ветка по sys.platform): macOS собирает BUNDLE (LRed.app) и упаковывается `ditto` (обычный zip ломает symlinks бандла); на macOS исключены pystray/pynput — тянут pyobjc (десятки MB) и хотят разрешение Accessibility, оба импорта в main.py в try/except ImportError — трей и медиа-хоткеи тихо отключаются.
+- **APP_DIR на macOS** — `~/Library/Application Support/LRed`: sys.executable в .app лежит внутри Contents/MacOS, config.json/player.log/cache в бандле пропали бы при обновлении.
+- **Обложки в замороженных сборках починены**: `PIL._tkinter_finder` импортируется ImageTk лениво (внутри PhotoImage.__init__) — PyInstaller его не подбирал, и во всех сборках v1.3.28–v1.3.35 (Windows тоже) обложки падали в `No module named 'PIL._tkinter_finder'` → рисовалась заглушка. hiddenimports: PIL.ImageTk + PIL._tkinter_finder; проверено на локальном Linux-бинаре — player.log чистый.
+- Wheels imageio-ffmpeg 0.6.0 / pygame 2.6.1 / Pillow есть на всех пяти платформах (проверено по PyPI) — requirements.txt без изменений.
+- Стенд: batch1+batch2 ALL GREEN; локальная Linux-сборка: запуск, 8 источников OK, config.json рядом с бинаром.
+
 ## Что нового в v1.3.35 (скачка самого плеера: зеркала + сжатие сборки)
 - **Проблема** — сборка раздула до 75 MB zip: imageio-ffmpeg с пином `>=0.4.9` в CI ставил 0.8.x и тащил ffmpeg v9.0.2 с exe на **105 MB** (58% всей распакованной сборки); у части провайдеров маршрут до CDN GitHub душится до 20–50 KB/s — релиз качался часами.
 - **Зеркала в README (RU/EN) и в теле релиза** — префикс `https://gh-proxy.com/` (проверено живой докачкой: ~10–13 MB/s, весь файл за секунды), запасные `https://ghfast.top/`, `https://ghproxy.net/`. Прямые ссылки и зеркала ведут на один и тот же ассет.

@@ -1,14 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: переносимая сборка LRed (LowRamed Music Player) для Windows (v1.3.28).
+"""PyInstaller spec: переносимые сборки LRed (LowRamed Music Player) — v1.3.36.
 
+Один spec на все ОС (ветка по sys.platform):
+- Windows/Linux: dist/LRed/ — портативная папка (exe + _internal), zip/tar.gz;
+- macOS: dist/LRed.app — бандл с BUNDLE, зипуется ditto (сохраняет symlinks).
 Запуск: pyinstaller --noconfirm --clean packaging/music_player.spec
-Результат: dist/LRed/ — портативная папка (exe + _internal);
-config.json / player.log / cache/ создаются рядом с exe (см. utils.APP_DIR).
-ffmpeg берётся из imageio-ffmpeg (уже в requirements.txt) — отдельные
+config.json / player.log / cache/ — рядом с exe (Windows/Linux, utils.APP_DIR)
+или ~/Library/Application Support/LRed (macOS).
+ffmpeg берётся из imageio-ffmpeg (уже в requirements.txt, пин 0.6.0 — wheels
+под win64/win32/linux-x64/linux-arm64/mac-x64/mac-arm64) — отдельные
 бинарники скачивать не нужно. yt-dlp собирается целиком (collect_all),
-воркер поиска/скачивания живёт в том же exe через флаг --yt-worker.
+воркер поиска/скачивания живёт в том же бинаре через флаг --yt-worker.
 """
 import os
+import sys
 from PyInstaller.utils.hooks import collect_all
 
 HERE = SPECPATH                     # каталог этого spec-файла (задаёт PyInstaller)
@@ -22,6 +27,26 @@ for _pkg in ("yt_dlp", "imageio_ffmpeg"):
     binaries += _b
     hiddenimports += _h
 
+# PIL._tkinter_finder: ImageTk.PhotoImage импортирует его ЛЕНИВО (внутри
+# метода) — Analysis его не видит, в замороженной сборке обложки падали
+# в "No module named 'PIL._tkinter_finder'" и рисовалась заглушка (v1.3.35
+# и раньше на Windows тоже). ImageTk идёт в паре с ним.
+hiddenimports += ["PIL.ImageTk", "PIL._tkinter_finder"]
+
+EXCLUDES = [
+    "matplotlib", "numpy", "IPython", "pytest",
+    "PyQt5", "PyQt6", "PySide2", "PySide6", "scipy", "pandas",
+    # PIL._avif — 7.9 MB (libavif+dav1d+aom внутри pyd): плеер грузит только
+    # jpg/png/webp обложки, AVIF-декодер в сборку не тащим. Pillow сканирует
+    # кодеки молча (ImportError -> AVIF просто не поддерживается).
+    "PIL._avif",
+]
+if sys.platform == "darwin":
+    # pystray (трей) и pynput (медиа-хоткеи) на macOS тянут pyobjc — десятки MB
+    # и запрос разрешения Accessibility при первом запуске. Оба импорта в
+    # main.py обёрнуты try/except ImportError — фича тихо отключается.
+    EXCLUDES += ["pystray", "pynput"]
+
 a = Analysis(
     [os.path.join(APP, "main.py")],
     pathex=[APP],
@@ -31,14 +56,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[
-        "matplotlib", "numpy", "IPython", "pytest",
-        "PyQt5", "PyQt6", "PySide2", "PySide6", "scipy", "pandas",
-        # PIL._avif — 7.9 MB (libavif+dav1d+aom внутри pyd): плеер грузит только
-        # jpg/png/webp обложки, AVIF-декодер в сборку не тащим. Pillow сканирует
-        # кодеки молча (ImportError -> AVIF просто не поддерживается).
-        "PIL._avif",
-    ],
+    excludes=EXCLUDES,
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -57,11 +75,29 @@ exe = EXE(
     disable_windowed_traceback=False,
 )
 
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    name="LRed",
-)
+if sys.platform == "darwin":
+    # .app-бандл для macOS (arm64 или x86_64 — зависит от раннера):
+    # unsigned — Gatekeeper требует правый клик -> Open или xattr -cr LRed.app
+    bundle = BUNDLE(
+        exe,
+        a.binaries,
+        a.datas,
+        name="LRed.app",
+        info_plist={
+            "CFBundleName": "LRed",
+            "CFBundleDisplayName": "LRed",
+            "CFBundleIdentifier": "com.project1rebirth.lred",
+            "CFBundleShortVersionString": "1.3.36",
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "10.13",
+        },
+    )
+else:
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        name="LRed",
+    )

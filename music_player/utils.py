@@ -13,9 +13,15 @@ from pathlib import Path
 # v1.3.24: в переносимой сборке (PyInstaller) config.json / player.log / cache/
 # создаются рядом с LRed.exe (sys.executable) — портативную папку можно
 # целиком носить на флешке. При обычном запуске из исходников всё по-прежнему
-# рядом с кодом.
+# рядом с кодом. v1.3.36: macOS-исключение — sys.executable внутри
+# LRed.app/Contents/MacOS, настройки в бандле пропали бы при замене .app
+# на новую версию; на маке живём в стандартном каталоге приложений.
 if getattr(sys, "frozen", False):
-    APP_DIR = Path(sys.executable).parent
+    if sys.platform == "darwin":
+        APP_DIR = Path.home() / "Library" / "Application Support" / "LRed"
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+    else:
+        APP_DIR = Path(sys.executable).parent
 else:
     APP_DIR = Path(__file__).parent
 

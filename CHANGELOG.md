@@ -2,6 +2,15 @@
 
 Полные примечания к версиям (с мотивацией решений и деталями) — [music_player/README.md](music_player/README.md).
 
+## v1.3.36 — сборки под Linux и macOS (включая ARM)
+- **Один workflow — пять джоб — один релиз**: Windows (zip + .7z), Linux x86_64 (tar.gz), Linux ARM64 (tar.gz, RPi 5 и другие SBC), macOS Apple Silicon (.app) и macOS Intel (.app). Релиз создаётся джобой prepare заранее — четыре attach-шага не гонятся за созданием (гонка POST /releases = 422).
+- **Linux-бинарь собирается в контейнере ubuntu:22.04** — бинарник против glibc 2.35, а не против glibc раннера: работает на Ubuntu 22.04+/Debian 12+/Fedora 36+/Arch. ARM64 — раннер ubuntu-24.04-arm в том же контейнере.
+- **spec — платформенная ветка**: Windows/Linux — COLLECT (портативная папка), macOS — BUNDLE (LRed.app, упаковывается ditto — сохраняет symlinks бандла). На macOS pystray/pynput исключены (тянут pyobjc на десятки MB + запрос Accessibility; оба импорта в main.py в try/except ImportError — фичи тихо отключаются).
+- **utils.APP_DIR на macOS** — `~/Library/Application Support/LRed`: в .app-бандле sys.executable внутри Contents/MacOS, настройки пропали бы при замене бандла на новую версию.
+- **Фикс обложек в замороженных сборках**: PIL._tkinter_finder импортируется ImageTk лениво (внутри PhotoImage) — PyInstaller Analysis его не видел; в сборках v1.3.28–v1.3.35 (и Windows тоже) обложки падали в `No module named 'PIL._tkinter_finder'` и рисовалась заглушка. Добавлен hiddenimport (PIL.ImageTk + PIL._tkinter_finder) — на локальном Linux-бинаре в player.log ноль ошибок.
+- **Wheels imageio-ffmpeg 0.6.0** покрывают все пять платформ (проверено на PyPI: win64/win32/linux-x64/linux-arm64/mac-x64/mac-arm64); pygame 2.6.1 и Pillow — тоже.
+- Стенд: batch1+batch2 ALL GREEN; локальная Linux-сборка запускается, 8 источников OK.
+
 ## v1.3.35 — скачка самого плеера: зеркала + сжатие сборки
 - **Файл плеера качался часами** — две причины: сборка раздула (ffmpeg v9 = 105 MB из 182 MB распакованной) и провайдерский душ маршрута до CDN GitHub.
 - **Зеркала** — README (RU/EN) и тело релиза научили качать через префикс зеркала: `https://gh-proxy.com/` (проверено живой докачкой: ~10–13 MB/s), запасные ghfast.top / ghproxy.net.

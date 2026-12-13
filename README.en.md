@@ -2,7 +2,7 @@
 
 [Русский](README.md)
 
-![Version](https://img.shields.io/badge/version-1.3.35-orange)
+![Version](https://img.shields.io/badge/version-1.3.36-orange)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Tests](https://img.shields.io/badge/tests-800%2B%20checks-brightgreen)
@@ -12,7 +12,11 @@
 
 ## Download (no installation)
 
-- **Single EXE**: [LRed portable for Windows](https://github.com/project1rebirth/LRed-Music-Player/releases/latest) — download the zip, unzip, run. No Python, no ffmpeg needed.
+- **Windows 10/11 (64-bit)**: zip or .7z from the [latest release](https://github.com/project1rebirth/LRed-Music-Player/releases/latest) — unzip, run `LRed.exe`. No Python, no ffmpeg needed.
+- **Linux x86_64** (glibc 2.35+: Ubuntu 22.04+/Debian 12+/Fedora 36+/Arch): `LRed_v*_linux64_portable.tar.gz` — `tar xzf LRed_*.tar.gz && ./LRed/LRed`.
+- **Linux ARM64** (Raspberry Pi 5 etc.): `LRed_v*_linux_arm64_portable.tar.gz` — same.
+- **macOS Apple Silicon (M1–M4)**: `LRed_v*_mac_arm64.zip` — unpack `LRed.app`. Build is unsigned: if macOS blocks it — `xattr -cr LRed.app` or right-click → Open.
+- **macOS Intel**: `LRed_v*_mac_x86_64.zip` — same.
 - **Via winget** (once the PR lands): `winget install Project1Rebirth.LRed`
 - **Via scoop**: `scoop bucket add extras && scoop install lred` (once the PR lands)
 
@@ -26,10 +30,10 @@ Some ISPs throttle the route to GitHub's CDN — a 75 MB file crawls at 20–50 
 | ghfast | `https://ghfast.top/` |
 | ghproxy.net | `https://ghproxy.net/` |
 
-Example for v1.3.35 (prefix + direct link):
+Example for v1.3.36 (prefix + direct link):
 
 ```
-https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.35/LRed_v1.3.35_win64_portable.zip
+https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.36/LRed_v1.3.36_win64_portable.zip
 ```
 
 Mirrors are third-party services; the file is untouched. If a mirror is down, try another or the direct link. Releases since v1.3.34 also ship a `.7z` (solid-LZMA, a third smaller than the zip) — extractable with 7-Zip, WinRAR or Windows 11 Explorer.

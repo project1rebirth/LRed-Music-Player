@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-![Версия](https://img.shields.io/badge/версия-1.3.35-orange)
+![Версия](https://img.shields.io/badge/версия-1.3.36-orange)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![Лицензия](https://img.shields.io/badge/лицензия-MIT-green)
 ![Тесты](https://img.shields.io/badge/тесты-800%2B%20проверок-brightgreen)
@@ -12,7 +12,11 @@
 
 ## Скачать (без установки)
 
-- **EXE одним файлом**: [LRed portable для Windows](https://github.com/project1rebirth/LRed-Music-Player/releases/latest) — скачал zip, распаковал, запустил. Python и ffmpeg не нужны.
+- **Windows 10/11 (64-bit)**: zip или .7z из [последнего релиза](https://github.com/project1rebirth/LRed-Music-Player/releases/latest) — распаковал, запустил `LRed.exe`. Python и ffmpeg не нужны.
+- **Linux x86_64** (glibc 2.35+: Ubuntu 22.04+/Debian 12+/Fedora 36+/Arch): `LRed_v*_linux64_portable.tar.gz` — `tar xzf LRed_*.tar.gz && ./LRed/LRed`.
+- **Linux ARM64** (Raspberry Pi 5 и другие SBC): `LRed_v*_linux_arm64_portable.tar.gz` — так же.
+- **macOS Apple Silicon (M1–M4)**: `LRed_v*_mac_arm64.zip` — распаковать `LRed.app`. Сборка без подписи: если macOS блокирует запуск — `xattr -cr LRed.app` или правый клик → «Открыть».
+- **macOS Intel**: `LRed_v*_mac_x86_64.zip` — то же самое.
 - **Через winget** (когда PR примут): `winget install Project1Rebirth.LRed`
 - **Через scoop**: `scoop bucket add extras && scoop install lred` (когда PR примут)
 
@@ -26,10 +30,10 @@
 | ghfast | `https://ghfast.top/` |
 | ghproxy.net | `https://ghproxy.net/` |
 
-Пример для v1.3.35 (префикс + прямая ссылка):
+Пример для v1.3.36 (префикс + прямая ссылка):
 
 ```
-https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.35/LRed_v1.3.35_win64_portable.zip
+https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.36/LRed_v1.3.36_win64_portable.zip
 ```
 
 Зеркала — сторонние сервисы, файл не меняется. Если зеркало молчит, пробуй другое или прямую ссылку. В релизах с v1.3.34 есть и `.7z` (solid-LZMA, на треть меньше zip) — распакует 7-Zip, WinRAR или Проводник Windows 11.

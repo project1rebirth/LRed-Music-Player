@@ -13,6 +13,7 @@ ffmpeg берётся из imageio-ffmpeg (уже в requirements.txt, пин 0.
 воркер поиска/скачивания живёт в том же бинаре через флаг --yt-worker.
 """
 import os
+import platform
 import sys
 from PyInstaller.utils.hooks import collect_all
 
@@ -76,8 +77,9 @@ exe = EXE(
 )
 
 if sys.platform == "darwin":
-    # .app-бандл для macOS (arm64 или x86_64 — зависит от раннера):
+    # .app-бандл для macOS (arm64 на macos-15 или x86_64 на macos-15-intel):
     # unsigned — Gatekeeper требует правый клик -> Open или xattr -cr LRed.app
+    _min_mac = "11.0" if platform.machine() == "arm64" else "10.15"
     bundle = BUNDLE(
         exe,
         a.binaries,
@@ -89,7 +91,7 @@ if sys.platform == "darwin":
             "CFBundleIdentifier": "com.project1rebirth.lred",
             "CFBundleShortVersionString": "1.3.36",
             "NSHighResolutionCapable": True,
-            "LSMinimumSystemVersion": "10.13",
+            "LSMinimumSystemVersion": _min_mac,
         },
     )
 else:

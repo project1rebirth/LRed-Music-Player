@@ -99,8 +99,10 @@ jobs:
       # git нужен actions/checkout внутри контейнера — ставим ДО checkout
       - name: Install toolchain
         run: |
+          # gcc + python3-dev: pynput тянет evdev (нет wheel под cp310-linux —
+          # собирается cffi на месте, нужны заголовки и компилятор)
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip python3-tk
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip python3-tk gcc python3-dev
 
       - uses: actions/checkout@v4
 
@@ -131,8 +133,10 @@ jobs:
     steps:
       - name: Install toolchain
         run: |
+          # gcc + python3-dev: pynput тянет evdev (нет wheel под cp310-linux —
+          # собирается cffi на месте, нужны заголовки и компилятор)
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip python3-tk
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip python3-tk gcc python3-dev
 
       - uses: actions/checkout@v4
 

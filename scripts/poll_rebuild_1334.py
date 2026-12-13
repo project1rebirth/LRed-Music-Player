@@ -18,15 +18,16 @@ def api(path):
         return json.load(r)
 
 
-deadline = time.time() + 30 * 60
+deadline = time.time() + 40 * 60
 while time.time() < deadline:
     run = api(f"actions/runs/{RUN}")
-    if run["status"] != "in_progress":
+    if run["status"] not in ("in_progress", "queued", "pending", None):
         print(f"RUN DONE: status={run['status']} conclusion={run['conclusion']}")
         break
     jobs = api(f"actions/runs/{RUN}/jobs")["jobs"]
+    multi = len(jobs) > 1
     steps = " | ".join(
-        f"{s['name'][:34]}:{s['conclusion'] or s['status']}"
+        f"{(j['name'][:14] + '::') if multi else ''}{s['name'][:30]}:{s['conclusion'] or s['status']}"
         for j in jobs for s in j["steps"]
         if s["name"] not in ("Set up job", "Post Run actions/checkout@v4",
                              "Post Run actions/setup-python@v5", "Complete job"))

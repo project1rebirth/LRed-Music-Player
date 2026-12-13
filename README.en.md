@@ -2,7 +2,7 @@
 
 [Русский](README.md)
 
-![Version](https://img.shields.io/badge/version-1.3.36-orange)
+![Version](https://img.shields.io/badge/version-1.3.37-orange)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Tests](https://img.shields.io/badge/tests-800%2B%20checks-brightgreen)
@@ -30,10 +30,10 @@ Some ISPs throttle the route to GitHub's CDN — a 75 MB file crawls at 20–50 
 | ghfast | `https://ghfast.top/` |
 | ghproxy.net | `https://ghproxy.net/` |
 
-Example for v1.3.36 (prefix + direct link):
+Example for v1.3.37 (prefix + direct link):
 
 ```
-https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.36/LRed_v1.3.36_win64_portable.zip
+https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v1.3.37/LRed_v1.3.37_win64_portable.zip
 ```
 
 Mirrors are third-party services; the file is untouched. If a mirror is down, try another or the direct link. Releases since v1.3.34 also ship a `.7z` (solid-LZMA, a third smaller than the zip) — extractable with 7-Zip, WinRAR or Windows 11 Explorer.
@@ -60,7 +60,7 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 - **Artist profile** — right-click "Artist profile" (or double-click the artist column) opens the author's tracks from 6 sources; double-click starts a track and queues the whole artist list.
 - **Three interface shells (v1.3.32)** — 🖼 in the top bar or radios in ⚙, three real layouts over the same live lists: **Default** (tabs on top, track card and controls at the bottom — as it was), **Spotify** (sidebar navigation "Home / Search / Your Library / Playlists", tabs hidden, slim player bar at the bottom with cover, progress and volume) and **Nuclear** (icon rail on the left, "now playing" banner with controls and EQ on top, Queue panel on the right — double-click plays a track). The choice survives relaunch (v1.3.31 values migrate to Default) and combines with all 9 themes.
 - **Reliable storage (v1.3.30)** — config.json, history.json and playlists are written atomically with a .bak backup: a power cut or killed process no longer wipes settings/history to defaults; None durations from APIs and 404 covers no longer crash search or spam requests.
-- **Quality-of-life (v1.3.29)** — 🔀 shuffle that never repeats within a pass, ⏱ sleep timer (15–90 min with countdown), hotkeys (Space — play/pause, Ctrl+→/← — track, Ctrl+↑/↓ — volume, Delete — remove from favorites/playlist, Ctrl+1..4 — tabs, F5 — refresh), "Copy: artist — track" in all context menus, and ⏵ resume of the last track from the saved second after relaunch.
+- **Quality-of-life (v1.3.29)** — 🔀 shuffle that never repeats within a pass, ⏱ sleep timer (15–90 min with countdown), hotkeys (Space — play/pause, Ctrl+→/← — track, Ctrl+↑/↓ — volume, Delete — remove from favorites/playlist, Ctrl+1..4 — tabs, F5 — refresh; since v1.3.37 they work in any keyboard layout, and global media keys ▶ ⏭ ⏮ ⏹ are caught even without window focus), "Copy: artist — track" in all context menus, and ⏵ resume of the last track from the saved second after relaunch.
 - **Playlist import (v1.3.28)** — the "♦ Playlists" tab: by link (YouTube / Spotify / Deezer — no keys or login), by file (M3U/M3U8, PLS, XSPF, Exportify CSV, TXT, JSON) or by pasting an "Artist - Track" list (VK Music, Yandex Music, Apple Music and any other service). Tracks are matched automatically in the player's sources (YouTube full tracks first, then Deezer/Audius/HearThis); unmatched rows stay marked. Local mp3 files and radio streams from M3U/PLS play directly. Export back to M3U/TXT/JSON.
 - **Recommendations feed** — the "✨ Recommendations" tab: personal picks from favorites and listening history ("Similar to: …"), global Audius trends with genre and period filters; already-heard tracks are excluded.
 - **Spotify-style synced lyrics** — current line highlighted in time with the vocals (LRCLIB.net, local .lrc/.txt files), click a line to seek, ±0.5 s calibration, auto-scroll with manual mode.

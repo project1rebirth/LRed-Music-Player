@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: переносимые сборки LRed (LowRamed Music Player) — v1.3.36.
+"""PyInstaller spec: переносимые сборки LRed (LowRamed Music Player) — v1.3.37.
 
 Один spec на все ОС (ветка по sys.platform):
 - Windows/Linux: dist/LRed/ — портативная папка (exe + _internal), zip/tar.gz;
@@ -15,7 +15,7 @@ ffmpeg берётся из imageio-ffmpeg (уже в requirements.txt, пин 0.
 import os
 import platform
 import sys
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 HERE = SPECPATH                     # каталог этого spec-файла (задаёт PyInstaller)
 ROOT = os.path.dirname(HERE)        # корень репозитория
@@ -33,6 +33,21 @@ for _pkg in ("yt_dlp", "imageio_ffmpeg"):
 # в "No module named 'PIL._tkinter_finder'" и рисовалась заглушка (v1.3.35
 # и раньше на Windows тоже). ImageTk идёт в паре с ним.
 hiddenimports += ["PIL.ImageTk", "PIL._tkinter_finder"]
+
+# pynput (глобальные медиа-хоткеи): бэкенд выбирается importlib'ом в
+# pynput._util.backend() — '._win32' на Windows / '._xorg' на Linux, статический
+# анализ этот импорт НЕ видит. В замороженной сборке from pynput import
+# keyboard падал с ImportError и _init_hotkeys молча отключал хоткеи — все
+# релизы до 1.3.37 (баг «хоткеи не работают» в exe). Фикс — бэкенды в
+# hiddenimports. python-xlib на Linux сам грузит ext/keysymdef/connect через
+# __import__ — тащим пакет целиком (pure python, ~1 MB).
+if sys.platform == "win32":
+    hiddenimports += ["pynput.keyboard._win32", "pynput.mouse._win32",
+                      "pynput._util.win32"]
+elif sys.platform.startswith("linux"):
+    hiddenimports += ["pynput.keyboard._xorg", "pynput.mouse._xorg",
+                      "pynput._util.xorg"]
+    hiddenimports += collect_submodules("Xlib")
 
 EXCLUDES = [
     "matplotlib", "numpy", "IPython", "pytest",
@@ -89,7 +104,7 @@ if sys.platform == "darwin":
             "CFBundleName": "LRed",
             "CFBundleDisplayName": "LRed",
             "CFBundleIdentifier": "com.project1rebirth.lred",
-            "CFBundleShortVersionString": "1.3.36",
+            "CFBundleShortVersionString": "1.3.37",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": _min_mac,
         },

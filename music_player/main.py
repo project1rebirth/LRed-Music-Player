@@ -1,6 +1,16 @@
 """
-LRed (LowRamed Music Player) v1.3.31 (8 Engines + Layout Modes: Classic / Compact / Mini)
+LRed (LowRamed Music Player) v1.3.37 (8 Engines + Layout Modes: Default / Spotify / Nuclear)
 SoundCloud + Bandcamp + YouTube + Deezer + iTunes + Audius + HearThis + ccMixter
+v1.3.37: починка хоткеев, три бага: 1) глобальные медиа-клавиши были МЕРТВЫ
+ВО ВСЕХ замороженных сборках — pynput выбирает бэкенд динамическим импортом
+(pynput.keyboard._win32/_xorg), PyInstaller его не видел, from pynput import
+keyboard падал с ImportError и except молча отключал хоткеи; бэкенды добавлены
+в hiddenimports spec; 2) letter-хоткеи (Ctrl+T/F/L) не работали в русской
+раскладке — ЙЦУКЕН даёт keysym Cyrillic_ie/a/el, латинские биндинги не
+срабатывали; добавлен generic-диспетчер _hotkey_ctrl_any (специфичные биндинги
+выигрывают — дублей нет, в полях ввода не глушится); 3) Key.media_stop
+отсутствует в X11-перечне pynput — AttributeError на Linux глотался bare
+except, stop не работал; теперь getattr. Диагностика: статус pynput в player.log.
 v1.3.31: «режимы интерфейса» — три плотности одного UI, выбор кнопкой 🖼 или в ⚙:
 Классический (960x820, всё на месте), Компактный (800x640, без био и ползунков
 эквалайзера — для игры под музыку в углу экрана), Мини-плеер (480x560, карточка
@@ -136,7 +146,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.3.36"
+VERSION = "1.3.37"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -1077,6 +1087,13 @@ class LRed:
         self.root.bind("<F5>", self._hotkey_refresh)
         for _n in range(1, 5):
             self.root.bind(f"<Control-Key-{_n}>", lambda e, n=_n: self._hotkey_tab(n))
+        # v1.3.37: русская раскладка. Ctrl+т/а/л на ЙЦУКЕН дают keysym
+        # Cyrillic_ie/a/el — латинские <Control-t/f/l> НЕ срабатывали, и в РУ
+        # раскладке letter-хоткеи были мертвы. Специфичные биндинги выше
+        # выигрывают по специфичности (Tk: на один bindtag — самый точный),
+        # generic-ловит только те Ctrl+клавиши, что не поймали свои биндинги.
+        self.root.bind("<Control-KeyPress>", self._hotkey_ctrl_any)
+        self.root.bind("<Control-Shift-KeyPress>", self._hotkey_ctrl_any)
 
         self.player.on_track_end = self._on_track_end
 
@@ -1257,6 +1274,43 @@ class LRed:
     def _hotkey_focus_search(self, event=None):
         self.search_entry.focus_set()
         return "break"
+
+    # Русская (и родственные кириллические) раскладка: keysym буквы и символ
+    # на клавише латинской буквы. ЙЦУКЕН-позиции: T->е, F->а, L->л;
+    # с Shift/CapsLock — заглавные. Сверка идёт и по keysym, и по event.char:
+    # Windows/Linux Tk называют кириллические keysym'ы одинаково, но char
+    # подстраховывает, если keysym-имя вдруг другое.
+    CTRL_KEYSYM_ALIASES = {
+        "Cyrillic_ie": "t", "Cyrillic_IE": "t",
+        "Cyrillic_a": "f", "Cyrillic_A": "f",
+        "Cyrillic_el": "l", "Cyrillic_EL": "l",
+    }
+    CTRL_CHAR_ALIASES = {"е": "t", "Е": "t", "а": "f", "А": "f", "л": "l", "Л": "l"}
+    CTRL_LETTER_ACTIONS = {
+        "t": "_hotkey_next_theme",
+        "f": "_hotkey_focus_search",
+        "l": "_hotkey_toggle_lyrics",
+    }
+
+    def _hotkey_ctrl_any(self, event=None):
+        """Generic Ctrl+клавиша (v1.3.37): dispatch РУ-раскладки на латинские
+        хоткеи. Вызывается ТОЛЬКО для комбинаций без специфичного биндинга —
+        Ctrl+Right/1..4/T и т.п. не доходят сюда, двойного срабатывания нет.
+        В полях ввода не перехватываем (Ctrl+а = выделить всё в Entry)."""
+        ks = getattr(event, "keysym", "") or ""
+        latin = self.CTRL_KEYSYM_ALIASES.get(ks)
+        if not latin:
+            ch = getattr(event, "char", "") or ""
+            latin = self.CTRL_CHAR_ALIASES.get(ch)
+        if not latin:
+            return None
+        if is_typing(self.root.focus_get()):
+            return None
+        handler = getattr(self, self.CTRL_LETTER_ACTIONS[latin], None)
+        if handler:
+            handler()
+            return "break"
+        return None
 
     # ============================================================
     # ГАЛЕРЕЯ ТЕМ — визуальный выбор вместо слепого перебора.
@@ -5349,8 +5403,14 @@ class LRed:
         self.root.quit()
 
     def _init_hotkeys(self):
+        # v1.3.37: pynput резолвит бэкенд через importlib (pynput.keyboard._win32
+        # / ._xorg) — PyInstaller его не видел, в сборке from pynput import
+        # keyboard падал с ImportError и хоткеи молча отключались (fixed в spec).
+        # media_stop есть на Windows, но НЕТ в X11-перечне pynput — getattr.
         try:
             from pynput import keyboard
+            media_stop = getattr(keyboard.Key, "media_stop", None)
+
             def on_press(key):
                 try:
                     if key == keyboard.Key.media_play_pause:
@@ -5359,13 +5419,19 @@ class LRed:
                         self._ui(self.play_next)
                     elif key == keyboard.Key.media_previous:
                         self._ui(self.play_prev)
-                    elif key == keyboard.Key.media_stop:
+                    elif media_stop is not None and key == media_stop:
                         self._ui(self.stop)
-                except:
-                    pass
-            keyboard.Listener(on_press=on_press).start()
-        except ImportError:
-            pass
+                except Exception as e:
+                    log_error("Hotkeys", e)
+
+            self._hotkeys_listener = keyboard.Listener(on_press=on_press)
+            self._hotkeys_listener.daemon = True
+            self._hotkeys_listener.start()
+            log_info("[INFO] Медиа-хоткеи (глобальные): pynput OK")
+        except ImportError as e:
+            # macOS: pynput исключён из сборки намеренно; в замороженных
+            # бинарях до 1.3.37 сюда попадали Windows/Linux из-за ._win32/._xorg
+            log_info(f"[INFO] Медиа-хоткеи недоступны: {e.__class__.__name__}")
         except Exception as e:
             log_error("Hotkeys", e)
 

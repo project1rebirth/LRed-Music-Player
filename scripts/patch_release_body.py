@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""PATCH тела релиза (последнего = v1.3.35): описание + зеркала вверху."""
+"""PATCH тела релиза v1.3.36: все платформы + зеркала + Gatekeeper."""
 import json
 import urllib.request
 
 TOKEN = open("/tmp/.ghtoken").read().strip()
 REPO = "project1rebirth/LRed-Music-Player"
-V = "1.3.35"
-ZIP = f"https://github.com/project1rebirth/LRed-Music-Player/releases/download/v{V}/LRed_v{V}_win64_portable.zip"
-S7Z = f"https://github.com/project1rebirth/LRed-Music-Player/releases/download/v{V}/LRed_v{V}_win64_portable.7z"
+V = "1.3.36"
+BASE = f"https://github.com/project1rebirth/LRed-Music-Player/releases/download/v{V}"
 
-BODY = f"""**LRed v{V}** — портативная версия для Windows 10 1607+ (64-bit). Распакуйте архив в любую папку и запустите `LRed.exe`: Python и ffmpeg не нужны, `config.json` / `player.log` / `cache/` создаются рядом с exe. Обновление с прошлых версий — просто заменить содержимое папки (настройки и плейлисты сохраняются).
+BODY = f"""**LRed v{V}** — портативные сборки для Windows, Linux и macOS. Распаковал — запустил: Python и ffmpeg не нужны.
 
-## Если GitHub качается медленно — ЗЕРКАЛА (в разы быстрее)
-Часть провайдеров душит маршрут до CDN GitHub. Зеркало отдаёт **тот же файл** без изменений — добавь префикс к любой ссылке ниже:
+## Если GitHub качается медленно — ЗЕРКАЛА
+Часть провайдеров душит маршрут до CDN GitHub. Зеркало отдаёт **тот же файл** — добавь префикс к любой ссылке ниже:
 
 | Зеркало | Префикс |
 |---|---|
@@ -23,23 +22,33 @@ BODY = f"""**LRed v{V}** — портативная версия для Windows 
 Пример (префикс + прямая ссылка):
 
 ```
-https://gh-proxy.com/https://github.com/project1rebirth/LRed-Music-Player/releases/download/v{V}/LRed_v{V}_win64_portable.7z
+https://gh-proxy.com/{BASE}/LRed_v{V}_win64_portable.7z
 ```
 
-Если зеркало молчит — пробуй другое или прямую ссылку. **`.7z` меньше zip на треть** (42.6 MB): распакует 7-Zip, WinRAR или Проводник Windows 11.
-
 ## Скачать (прямые ссылки)
-- **LRed_v{V}_win64_portable.7z** — 42.6 MB: [{S7Z}]({S7Z})
-- **LRed_v{V}_win64_portable.zip** — 59.9 MB: [{ZIP}]({ZIP})
+
+| Платформа | Файл | Размер |
+|---|---|---|
+| **Windows 10/11 64-bit** | [LRed_v{V}_win64_portable.7z]({BASE}/LRed_v{V}_win64_portable.7z) | 42.6 MB |
+| Windows 10/11 64-bit (zip) | [LRed_v{V}_win64_portable.zip]({BASE}/LRed_v{V}_win64_portable.zip) | 59.9 MB |
+| **Linux x86_64** (glibc 2.35+: Ubuntu 22.04+/Debian 12+/Fedora 36+) | [LRed_v{V}_linux64_portable.tar.gz]({BASE}/LRed_v{V}_linux64_portable.tar.gz) | 58.5 MB |
+| **Linux ARM64** (Raspberry Pi 5 и другие SBC) | [LRed_v{V}_linux_arm64_portable.tar.gz]({BASE}/LRed_v{V}_linux_arm64_portable.tar.gz) | 54.2 MB |
+| **macOS Apple Silicon (M1–M4)** | [LRed_v{V}_mac_arm64.zip]({BASE}/LRed_v{V}_mac_arm64.zip) | 50.1 MB |
+| **macOS Intel** | [LRed_v{V}_mac_x86_64.zip]({BASE}/LRed_v{V}_mac_x86_64.zip) | 55.8 MB |
+
+### Как запускать
+- **Windows**: распаковать архив, запустить `LRed.exe`. Обновление — заменить содержимое папки (настройки хранятся рядом с exe).
+- **Linux**: `tar xzf LRed_v*_portable.tar.gz && ./LRed/LRed`. Версия собрана на ubuntu:22.04 — нужен glibc 2.35+ (Ubuntu 22.04+, Debian 12+, Fedora 36+). Звук — через SDL2 (ALSA/PulseAudio есть в дистрибутивах по умолчанию).
+- **macOS**: распаковать `LRed.app`, перетащить в «Программы». Сборка **без подписи кода** — если macOS блокирует запуск: `xattr -cr /Applications/LRed.app` или правый клик → «Открыть». Настройки живут в `~/Library/Application Support/LRed` (переживают замену .app). Трей-иконка и глобальные медиа-хоткеи на macOS отключены (без подписи они требуют разрешений; поиск/скачивание/EQ/текст/темы работают полностью).
 
 ## Что нового
-- **v{V} — файл плеера качается быстрее**: сборка похудела с 75 до 42.6 MB (.7z) — пин ffmpeg 7.1 вместо раздувшегося v9 (−18 MB) и выброшен AVIF-декодер Pillow (−8 MB); архивы жмутся 7z на максимуме (zip −15 MB, .7z solid-LZMA); в README и теле релиза — зеркала для задушенных провайдеров.
-- **v1.3.34 — скачка треков параллельно**: YouTube качается 4 фрагментами параллельно (+ ranged-чанки по 10 MB), HLS (SoundCloud/m3u8) — окном из 8 соединений. Трек, который полз часами, качается кратно быстрее.
-- **v1.3.34 — профиль артиста и рекомендации без минут ожидания**: все источники спрашиваются одновременно; точные совпадения имени артиста впереди однофамильцев.
-- **v1.3.33 — пульт в видах Spotify/Nuclear**: центрирование по вертикали, транспорт по центру player-бара, компактный ряд «кнопки + EQ + громкость» влезает в баннер.
+- **v{V} — Linux и macOS**: пять сборок из одного тега; Linux-бинарь против glibc 2.35; .app-бандлы для Apple Silicon и Intel; настройки на маке в `~/Library/Application Support/LRed`; починены обложки в замороженных сборках (PIL._tkinter_finder не подбирался PyInstaller — заглушки вместо обложек в v1.3.28–35 и на Windows тоже).
+- **v1.3.35 — файл плеера качается быстрее**: сборка 75 → 42.6 MB (пин ffmpeg 7.1 вместо раздувшегося v9, без AVIF-декодера, 7z-сжатие).
+- **v1.3.34 — скачка треков параллельно**: YouTube — 4 фрагмента + ranged-чанки 10 MB, HLS — окно из 8 соединений; профиль артиста и рекомендации — все источники одновременно.
+- **v1.3.33 — пульт в видах Spotify/Nuclear** по центру, транспорт по центру player-бара.
 
 ---
-*English:* portable Windows build — unzip, run `LRed.exe`. **Slow GitHub download?** Prepend `https://gh-proxy.com/` (or `https://ghfast.top/`) to any asset link above — same file, much faster. The `.7z` is ~30% smaller."""
+*English:* portable builds for Windows / Linux / macOS (x86_64 + ARM64). **Slow GitHub download?** Prepend `https://gh-proxy.com/` to any link above. macOS build is unsigned: `xattr -cr LRed.app` or right-click → Open if Gatekeeper complains."""
 
 data = json.dumps({"body": BODY}).encode()
 req = urllib.request.Request(
@@ -49,6 +58,7 @@ req = urllib.request.Request(
 with urllib.request.urlopen(req) as r:
     rel = json.load(r)
     rel_id, tag = rel["id"], rel["tag_name"]
+assert tag == f"v{V}", tag
 
 req = urllib.request.Request(
     f"https://api.github.com/repos/{REPO}/releases/{rel_id}",
@@ -58,5 +68,5 @@ req = urllib.request.Request(
 )
 with urllib.request.urlopen(req) as r:
     d = json.load(r)
-print("OK:", d["tag_name"], "| body:", len(d["body"]), "chars | assets:", [a["name"] for a in d["assets"]])
-assert tag == f"v{V}", tag
+print("OK:", d["tag_name"], "| body:", len(d["body"]), "chars")
+print("assets:", [a["name"] for a in d["assets"]])

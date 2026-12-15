@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PATCH тела релиза v1.3.37: хоткеи + все платформы + зеркала + Gatekeeper.
+"""PATCH тела релиза v1.3.38: текст песни снова синхронен + все платформы + зеркала.
 Размеры ассетов берутся из API (не хардкод — после сборки билд-джобы уже
 приложили файлы). PATCH работает только по id релиза: alias /releases/latest
 не принимает PATCH — сначала GET /releases/latest -> id -> PATCH /releases/{id}.
@@ -9,7 +9,7 @@ import urllib.request
 
 TOKEN = open("/tmp/.ghtoken").read().strip()
 REPO = "project1rebirth/LRed-Music-Player"
-V = "1.3.37"
+V = "1.3.38"
 BASE = f"https://github.com/{REPO}/releases/download/v{V}"
 
 ASSETS = [
@@ -50,7 +50,7 @@ rows = "\n".join(
 
 BODY = f"""**LRed v{V}** — портативные сборки для Windows, Linux и macOS. Распаковал — запустил: Python и ffmpeg не нужны.
 
-**v{V}: починены хоткеи** — глобальные медиа-клавиши ▶ ⏭ ⏮ ⏹ работали мёртвыми во всех прошлых сборках (pynput не входил в exe), теперь ловятся без фокуса окна; горячие клавиши окна работают и в русской раскладке (Ctrl+т/а/л = тема/поиск/текст).
+**v{V}: текст песни снова синхронен** — панель текста, открытая НЕ в начале песни (в середине/конце), показывала строку не там и не исправлялась десятки секунд; теперь подсветка и вид прокрутки сразу на текущем месте. Доказано честным стендом на реальном воспроизведении.
 
 ## Если GitHub качается медленно — ЗЕРКАЛА
 Часть провайдеров душит маршрут до CDN GitHub. Зеркало отдаёт **тот же файл** — добавь префикс к любой ссылке ниже:
@@ -79,13 +79,14 @@ https://gh-proxy.com/{BASE}/LRed_v{V}_win64_portable.7z
 - **macOS**: распаковать `LRed.app`, перетащить в «Программы». Сборка **без подписи кода** — если macOS блокирует запуск: `xattr -cr /Applications/LRed.app` или правый клик → «Открыть». Настройки живут в `~/Library/Application Support/LRed` (переживают замену .app). Трей-иконка и медиа-хоткеи на macOS отключены (без подписи требуют разрешений; поиск/скачивание/EQ/текст/темы работают полностью).
 
 ## Что нового
-- **v{V} — хоткеи**: медиа-клавиши ▶ ⏭ ⏮ ⏹ в сборках (pynput-бэкенды не попадали в exe — динамический импорт не виден PyInstaller); Ctrl+T/F/L работают в русской раскладке (keysym Cyrillic_*); ⏹ починен на Linux; статус хоткеев виден в player.log.
+- **v{V} — текст песни синхронен при открытии в середине/конце**: вид прокрутки сразу на текущей строке (учёт высоты окна до маппинга, snap после каждой пересборки, гашение летящей анимации); подсветка появляется сразу, не дожидаясь тика 250 мс. Новый честный стенд на реальном воспроизведении (настоящий MP3 + seek + сайдкар .lrc + Ctrl+L) — на коде до фикса он падает ровно на этих сценариях.
+- **v1.3.37 — хоткеи**: медиа-клавиши ▶ ⏭ ⏮ ⏹ в сборках (pynput-бэкенды не попадали в exe — динамический импорт не виден PyInstaller); Ctrl+T/F/L работают в русской раскладке (keysym Cyrillic_*); ⏹ починен на Linux; статус хоткеев виден в player.log.
 - **v1.3.36 — Linux и macOS**: пять сборок из одного тега; Linux-бинарь против glibc 2.35; .app-бандлы для Apple Silicon и Intel; настройки на маке в `~/Library/Application Support/LRed`; починены обложки в замороженных сборках.
 - **v1.3.35 — файл плеера качается быстрее**: сборка 75 → 42.6 MB (пин ffmpeg 7.1 вместо раздувшегося v9, без AVIF-декодера, 7z-сжатие).
 - **v1.3.34 — скачка треков параллельно**: YouTube — 4 фрагмента + ranged-чанки 10 MB, HLS — окно из 8 соединений; профиль артиста и рекомендации — все источники одновременно.
 
 ---
-*English:* portable builds for Windows / Linux / macOS (x86_64 + ARM64). **v{V}: hotkeys fixed** — global media keys now work in the builds (they were silently dead before), window hotkeys work in any keyboard layout. **Slow GitHub download?** Prepend `https://gh-proxy.com/` to any link above. macOS build is unsigned: `xattr -cr LRed.app` or right-click → Open if Gatekeeper complains."""
+*English:* portable builds for Windows / Linux / macOS (x86_64 + ARM64). **v{V}: lyrics sync fixed** — the lyrics panel opened mid-song (middle/end) used to show/keep the wrong scroll position for tens of seconds; now the highlight and the view are on the current line immediately. Verified by a new honest test with real playback (real MP3, real seek, sidecar .lrc, Ctrl+L). **Slow GitHub download?** Prepend `https://gh-proxy.com/` to any link above. macOS build is unsigned: `xattr -cr LRed.app` or right-click → Open if Gatekeeper complains."""
 
 data = json.dumps({"body": BODY}).encode()
 req = urllib.request.Request(

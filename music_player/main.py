@@ -146,7 +146,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.3.37"
+VERSION = "1.3.38"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается

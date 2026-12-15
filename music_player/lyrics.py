@@ -576,6 +576,10 @@ class LyricsPanel(tk.Frame):
         self._state_key = key
         self._set_state_text()
         self._rebuild_content()
+        # v1.3.38-фикс: подсветка появляется НЕ дожидаясь тика UI (250 мс):
+        # при открытии панели в середине песни строка подсвечивается сразу.
+        if self._last_pos is not None:
+            self.update_position(self._last_pos)
 
     def update_position(self, pos):
         """Тик позиции. При смене строки трогаем 2 айтема.
@@ -600,6 +604,56 @@ class LyricsPanel(tk.Frame):
             self._scroll_to_current()
 
     # ---------- внутреннее ----------
+    def _view_height(self):
+        """Реальная высота окна канваса.
+
+        v1.3.38-фикс: winfo_height() возвращает 1, пока виджет не замаплен
+        (кэш-результат текста применяется СИНХРОННО при открытии панели —
+        раньше это ломало расчёт прокрутки: строка попадала за верхний край
+        окна). До маппинга берём запрошенную height канваса."""
+        try:
+            h = self.canvas.winfo_height()
+            if h <= 1:
+                h = int(self.canvas.cget("height"))
+        except (tk.TclError, ValueError):
+            h = 200
+        return max(int(h), 1)
+
+    def _frac_for_line(self, li):
+        """Доля прокрутки (yview frac), при которой строка li стоит на ~40%
+        высоты окна; None — строку/геометрию найти не удалось."""
+        if li < 0 or self._kind != K_SYNCED:
+            return None
+        target = None
+        for (_, cid, role) in self._chunks:
+            tags = self.canvas.gettags(cid)
+            if role == "dim" and tags and tags[0] == "line" and tags[1] == str(li):
+                bbox = self.canvas.bbox(cid)
+                if bbox:
+                    target = (bbox[1] + bbox[3]) / 2.0
+                break
+        if target is None:
+            return None
+        try:
+            sr = self.canvas.tk.splitlist(self.canvas.cget("scrollregion"))
+            total = float(sr[3]) if len(sr) >= 4 else 0.0
+        except Exception:
+            total = 0.0
+        if total <= 0:
+            return None
+        frac = (target - self._view_height() * 0.4) / total
+        return max(0.0, min(1.0, frac))
+
+    def _cancel_anim(self):
+        """Гасит летящую анимацию прокрутки: последний, кто пишет yview,
+        должен быть детерминирован (v1.3.38)."""
+        if self._anim_id:
+            try:
+                self.after_cancel(self._anim_id)
+            except Exception:
+                pass
+            self._anim_id = None
+
     def _shift_label(self):
         return f"{self._shift:+.1f} s" if self._shift else "±0.0 s"
 
@@ -658,8 +712,12 @@ class LyricsPanel(tk.Frame):
             return
         self._chunks = []
         self._pill = None
-        view_h = max(int(self.canvas.winfo_height() or 200), 120)
-        w = max(int(self.canvas.winfo_width() or 380), 200) - 30
+        view_h = max(self._view_height(), 120)
+        try:
+            wpx = self.canvas.winfo_width()
+        except tk.TclError:
+            wpx = 1
+        w = max(wpx if wpx > 1 else 380, 200) - 30
 
         if self._kind in (K_NONE, K_ERROR, K_INSTRUMENTAL) and not self._lines:
             cid = self.canvas.create_text(
@@ -692,6 +750,11 @@ class LyricsPanel(tk.Frame):
         self.canvas.configure(scrollregion=(0, 0, w + 30, y))
         self._style_line(self._cur)
         self._place_pill()
+        # v1.3.38-фикс: после любой пересборки (маппинг, ресайз, смена ширины)
+        # вид подтягивается к текущей строке — раньше scrollregion менялся,
+        # а доля yview оставалась старой: строка уезжала за край окна и вид
+        # «не синхронизирован» висел до следующей смены строки.
+        self._snap_to_current()
 
     def _build_plain(self, w):
         """Plain-текст: те же текст-айтемы, ручная прокрутка, без подсветки."""
@@ -786,36 +849,34 @@ class LyricsPanel(tk.Frame):
                                   outline=COLORS["border"])
 
     def _scroll_to_current(self):
-        if self._cur < 0:
+        frac = self._frac_for_line(self._cur)
+        if frac is None:
             return
-        target = None
-        for (_, cid, role) in self._chunks:
-            tags = self.canvas.gettags(cid)
-            if role == "dim" and tags and tags[0] == "line" and tags[1] == str(self._cur):
-                target = self._chunks_chords(cid)
-                break
-        if target is None:
+        self._animate_scroll(frac)
+
+    def _snap_to_current(self):
+        """Мгновенно ставит вид на текущую строку (без анимации).
+
+        Вызывается после пересборки контента: геометрия только что поменялась,
+        любая летящая анимация считает устаревшие доли — гасим её и ставим вид
+        точно. Не трогаем вид при ручной прокрутке (follow выключен)."""
+        if self._cur < 0 or not self._follow or self._kind != K_SYNCED:
             return
+        frac = self._frac_for_line(self._cur)
+        if frac is None:
+            return
+        self._cancel_anim()
         try:
-            view_h = max(self.canvas.winfo_height(), 1)
-            sr = self.canvas.tk.splitlist(self.canvas.cget("scrollregion"))
-            total = float(sr[3]) if len(sr) >= 4 else 0.0
-            if total <= 0:
-                return
-            frac = max(0.0, min(1.0, (target - view_h * 0.4) / total))
-            self._animate_scroll(frac)
-        except Exception:
+            self.canvas.yview_moveto(frac)
+        except tk.TclError:
             pass
 
-    def _chunks_chords(self, cid):
-        try:
-            bbox = self.canvas.bbox(cid)
-            return (bbox[1] + bbox[3]) / 2.0 if bbox else 0.0
-        except tk.TclError:
-            return 0.0
-
     def _animate_scroll(self, frac, step=0):
-        """Подезд за 4 шага по 40 мс — глазам приятно, CPU почти ноль."""
+        """Подезд за 4 шага по 40 мс — глазам приятно, CPU почти ноль.
+        v1.3.38: новая анимация гасит предыдущую — иначе шаги старой
+        продолжали писать yview и перебивали новую цель."""
+        if step == 0:
+            self._cancel_anim()
         try:
             cur = self.canvas.yview()[0]
             if step >= 4:
@@ -831,8 +892,11 @@ class LyricsPanel(tk.Frame):
 
     # ---------- follow / ручная прокрутка ----------
     def _manual_scroll(self, event=None):
-        """Пользователь листает сам — follow пауза 10 сек, потом вернётся сама."""
+        """Пользователь листает сам — follow пауза 10 сек, потом вернётся сама.
+        v1.3.38: летящая анимация гасится — иначе она дотягивала вид обратно,
+        перебивая ручную прокрутку."""
         self._follow = False
+        self._cancel_anim()
         num = getattr(event, "num", None)
         delta = getattr(event, "delta", 0) or 0
         try:
@@ -858,6 +922,7 @@ class LyricsPanel(tk.Frame):
         except tk.TclError:
             pass
         self._follow = False
+        self._cancel_anim()
         self._show_follow_btn()
         if self._follow_resume_id:
             try:

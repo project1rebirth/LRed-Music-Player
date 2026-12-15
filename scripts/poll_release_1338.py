@@ -68,7 +68,7 @@ while True:
         sys.exit(1)
     time.sleep(45)
 
-rel = get("/releases/latest")
+rel = api("/releases/latest")
 print(f"Latest: {rel['tag_name']} ({rel['name']})", flush=True)
 for a in rel["assets"]:
     print(f"  {a['name']}  {a['size'] / 1048576:.1f} MB  dl={a['download_count']}",

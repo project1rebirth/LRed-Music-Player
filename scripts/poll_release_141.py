@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Поллер релиза v1.4.1: ждёт CI (офлайн-тесты) и Portable builds, печатает
+статусы джоб с шагами у упавших, на успехе — список ассетов Latest.
+Аргумент: id run'а сборки (Portable builds). POLL_SEC — лимит.
+"""
+import json
+import os
+import sys
+import time
+import urllib.request
+
+TOKEN = open("/tmp/.ghtoken").read().strip()
+REPO = "project1rebirth/LRed-Music-Player"
+DEADLINE = time.time() + int(os.environ.get("POLL_SEC", "560"))
+HDR = {"Authorization": f"Bearer {TOKEN}",
+       "Accept": "application/vnd.github+json"}
+
+
+def api(path):
+    req = urllib.request.Request(f"https://api.github.com/repos/{REPO}{path}",
+                                 headers=HDR)
+    with urllib.request.urlopen(req) as r:
+        return json.load(r)
+
+
+def runs_for_ref(ref):
+    d = api(f"/actions/runs?per_page=12&event=push")
+    return [r for r in d["workflow_runs"] if r["head_sha"].startswith(ref)]
+
+
+ref = sys.argv[1] if len(sys.argv) > 1 else ""
+if not ref:
+    br = api("/git/ref/tags/v1.4.1")
+    ref = br["object"]["sha"]
+
+while True:
+    try:
+        rs = runs_for_ref(ref)
+        if not rs:
+            print(f"[{time.strftime('%H:%M:%S')}] runs for {ref[:8]} не найдены", flush=True)
+        else:
+            parts = []
+            done_all = True
+            for r in rs:
+                mark = f"{r['name']}={r['status']}" + (f"/{r['conclusion']}" if r["conclusion"] else "")
+                parts.append(mark)
+                if r["status"] != "completed":
+                    done_all = False
+            print(f"[{time.strftime('%H:%M:%S')}] " + " | ".join(parts), flush=True)
+            if done_all:
+                bad = [r for r in rs if r["conclusion"] != "success"]
+                for r in bad:
+                    jobs = api(f"/actions/runs/{r['id']}/jobs?per_page=20")["jobs"]
+                    for j in jobs:
+                        if j["conclusion"] not in ("success", "skipped"):
+                            print(f"FAILED job: {j['name']} ({r['name']})", flush=True)
+                            for s in j["steps"]:
+                                if s["conclusion"] not in ("success", "skipped", None):
+                                    print(f"  step: {s['name']} -> {s['conclusion']}", flush=True)
+                if not bad:
+                    print("BUILD OK — все run'ы зелёные", flush=True)
+                    break
+                sys.exit(2)
+    except Exception as e:
+        print("API error:", e, flush=True)
+    if time.time() > DEADLINE:
+        print("TIMEOUT: ещё строится", flush=True)
+        sys.exit(1)
+    time.sleep(45)
+
+rel = api("/releases/latest")
+print(f"Latest: {rel['tag_name']} ({rel['name']})", flush=True)
+for a in rel["assets"]:
+    print(f"  {a['name']}  {a['size'] / 1048576:.1f} MB  dl={a['download_count']}",
+          flush=True)

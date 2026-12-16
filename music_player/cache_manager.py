@@ -144,11 +144,13 @@ class CacheManager:
         """Все файлы-варианты данного трека в его каталоге.
 
         Семейство трека: soundcloud_123.mp3, soundcloud_123_c.mp3 (конверт),
-        soundcloud_123_eq<bass..>_L.mp3 (EQ), soundcloud_123_c_eq<..>.mp3.
-        Группа = все имена с тем же базовым стемом.
-        """
+        soundcloud_123_eq<bass..>_L.mp3 (EQ), soundcloud_123_c_eq<..>.mp3,
+        soundcloud_123_eq<..>_sp125_p+20e.mp3 (скорость/тон — v1.4.0).
+        Группа = базовый стем с любыми суффиксами через «_»
+        (youtube_abc и youtube_abcd — РАЗНЫЕ треки, а youtube_abc_*
+        — одно семейство)."""
         p = Path(path)
-        stem = p.stem.split("_eq")[0]
+        stem = p.stem.split("_eq")[0].split("_sp")[0]
         base = stem[:-2] if stem.endswith("_c") else stem
         out = []
         try:
@@ -156,8 +158,7 @@ class CacheManager:
                 if not f.is_file():
                     continue
                 s = f.stem
-                if s == base or s == f"{base}_c" or s.startswith(f"{base}_eq") \
-                        or s.startswith(f"{base}_c_eq"):
+                if s == base or s.startswith(f"{base}_"):
                     if f != p:
                         out.append(str(f))
         except Exception:

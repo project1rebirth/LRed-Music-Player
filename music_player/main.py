@@ -111,10 +111,11 @@ from PIL import Image, ImageTk
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from utils import (log_info, log_error, load_config, save_config, get_cache_size_mb,
-                   sync_cache_limit_from_config, get_cache_manager)
+                   sync_cache_limit_from_config, get_cache_manager,
+                   get_cache_path, download_image_urllib)
 from soundcloud_api import SoundCloudAPI
 from bandcamp_api import BandcampAPI
-from youtube_api import YouTubeAPI
+from youtube_api import YouTubeAPI, normalize_chapters
 from deezer_api import DeezerAPI
 from itunes_api import iTunesAPI
 from audius_api import AudiusAPI
@@ -146,7 +147,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.3.38"
+VERSION = "1.4.0"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -192,6 +193,15 @@ AUDIUS_GENRES = (
 # мгновенный и без похода в сеть (rate-лимиты HearThis/центров не жгутся).
 SEARCH_TTL_SEC = 300
 SEARCH_CACHE_MAX = 32
+
+# v1.4.0: «Радио по треку» — размер очереди радио и минимум живых треков,
+# ниже которого дополняем поиском по артисту
+RADIO_SIZE = 25
+RADIO_MIN_FILL = 8
+# v1.4.0: предзагрузка следующего трека — за сколько секунд до конца
+# текущего начинать качать (config.queue.prefetch_sec, 0 = выключено)
+PREFETCH_DEFAULT_SEC = 18
+PREFETCH_WAIT_CAP = 240   # потолок ожидания предзагрузки при клике на трек (сек)
 
 # Максимум fallback-попыток по умолчанию (защита от бесконечного переключения).
 # Настраивается в шестерёнке (⚙) и хранится в config.json -> queue.fallback_limit
@@ -451,6 +461,39 @@ I18N = {
         "eq_processing": "Эквалайзер: обработка...",
         "eq_applied": "Эквалайзер применён",
         "eq_error": "Ошибка эквалайзера",
+        # ===== СКОРОСТЬ/ТОН (v1.4.0): Nightcore / Slowed+Reverb =====
+        "speed_title": "Скорость и тон",
+        "speed_tempo": "Скорость",
+        "speed_pitch": "Тон (полутона)",
+        "speed_echo": "Эхо (slowed + reverb)",
+        "speed_preset_nc": "Найткор",
+        "speed_preset_slowed": "Slowed + Reverb",
+        "speed_preset_off": "Сбросить",
+        "speed_apply": "Применить",
+        "speed_processing": "Скорость: обработка...",
+        "speed_applied": "Скорость применена",
+        "speed_error": "Ошибка скорости",
+        "tooltip_speed": "Скорость и тон — Nightcore / Slowed+Reverb",
+        "speed_active": "Скорость {} / тон {}",  # подпись активных значений
+        # ===== РАДИО ПО ТРЕКУ (v1.4.0) =====
+        "radio_by_track": "Радио по треку",
+        "radio_searching": "Радио: ищем похожие...",
+        "radio_filled": "Радио: {} треков в очереди",
+        "radio_empty": "Радио: похожих не нашлось",
+        # ===== ПРЕДЗАГРУЗКА (v1.4.0) =====
+        "prefetched": "Следующий трек предзагружен",
+        "prefetch_fail": "Предзагрузка не удалась — трек скачается в своё время",
+        # ===== ГЛАВЫ (v1.4.0) =====
+        "chapters_fetched": "Главы: {}",
+        # ===== ЭКСПОРТ (v1.4.0) =====
+        "export_save": "Сохранить на диск…",
+        "export_mp3": "MP3 (обложка и теги)",
+        "export_ogg": "OGG (теги)",
+        "export_preparing": "Экспорт: подготовка...",
+        "export_downloading": "Экспорт: трек не в кэше — качаем...",
+        "export_done": "Сохранено: {}",
+        "export_fail": "Экспорт не удался: {}",
+        "export_default_name": "{} - {}",  # артист - название
         "set_cache_header": "Кэш",
         "set_cache_info": "Аудио: {} MB  •  Обложки: {} MB  •  Тексты: {} MB",
         "set_cache_limit": "Лимит кэша (МБ):",
@@ -689,6 +732,39 @@ I18N = {
         "eq_processing": "Equalizer: processing...",
         "eq_applied": "Equalizer applied",
         "eq_error": "Equalizer error",
+        # ===== SPEED/PITCH (v1.4.0): Nightcore / Slowed+Reverb =====
+        "speed_title": "Speed & Pitch",
+        "speed_tempo": "Speed",
+        "speed_pitch": "Pitch (semitones)",
+        "speed_echo": "Echo (slowed + reverb)",
+        "speed_preset_nc": "Nightcore",
+        "speed_preset_slowed": "Slowed + Reverb",
+        "speed_preset_off": "Reset",
+        "speed_apply": "Apply",
+        "speed_processing": "Speed: processing...",
+        "speed_applied": "Speed applied",
+        "speed_error": "Speed error",
+        "tooltip_speed": "Speed & pitch — Nightcore / Slowed+Reverb",
+        "speed_active": "Speed {} / pitch {}",
+        # ===== RADIO BY TRACK (v1.4.0) =====
+        "radio_by_track": "Radio by this track",
+        "radio_searching": "Radio: finding similar tracks...",
+        "radio_filled": "Radio: {} tracks queued",
+        "radio_empty": "Radio: no similar tracks found",
+        # ===== PRE-FETCH (v1.4.0) =====
+        "prefetched": "Next track pre-loaded",
+        "prefetch_fail": "Pre-fetch failed — track will download on time",
+        # ===== CHAPTERS (v1.4.0) =====
+        "chapters_fetched": "Chapters: {}",
+        # ===== EXPORT (v1.4.0) =====
+        "export_save": "Save to disk…",
+        "export_mp3": "MP3 (cover and tags)",
+        "export_ogg": "OGG (tags)",
+        "export_preparing": "Export: preparing...",
+        "export_downloading": "Export: not cached — downloading...",
+        "export_done": "Saved: {}",
+        "export_fail": "Export failed: {}",
+        "export_default_name": "{} - {}",
         "set_cache_header": "Cache",
         "set_cache_info": "Audio: {} MB  •  Covers: {} MB  •  Lyrics: {} MB",
         "set_cache_limit": "Cache limit (MB):",
@@ -830,12 +906,17 @@ _NAV_ITEMS = (
 
 
 class ClickableProgressbar(tk.Canvas):
-    """Кликабельный прогресс-бар."""
-    def __init__(self, parent, height=8, bg_color=None, fill_color=None, command=None, **kwargs):
+    """Кликабельный прогресс-бар. v1.4.0: метки глав (кликабельные засечки
+    на баре — клик в ±4 px от засечки перематывает на начало главы,
+    наведение показывает подсказку с названием и временем)."""
+    def __init__(self, parent, height=8, bg_color=None, fill_color=None, command=None,
+                 marker_command=None, **kwargs):
         self._bg_color = bg_color or COLORS["progress_bg"]
         self._fill_color = fill_color or COLORS["accent"]
         self._command = command
+        self._marker_command = marker_command
         self._value = 0.0
+        self._markers = []   # [(ratio, seconds, title), ...] — главы
         self._width = kwargs.pop("width", 200)
         super().__init__(parent, height=height, bg=self._bg_color,
                          highlightthickness=0, bd=0, **kwargs)
@@ -855,10 +936,21 @@ class ClickableProgressbar(tk.Canvas):
         fill_w = max(0, int(w * self._value))
         if fill_w > 0:
             self.create_rectangle(0, 0, fill_w, h, fill=self._fill_color, outline="")
+        # засечки глав — тонкие вертикальные штрихи поперёк бара
+        for ratio, _sec, _title in self._markers:
+            x = max(0, min(w - 1, int(w * ratio)))
+            self.create_rectangle(x - 1, 0, x + 1, h,
+                                  fill=COLORS["fg_secondary"], outline="")
 
     def _on_click(self, event):
         if self._width <= 0:
             return
+        # клик рядом с засечкой главы -> переход на начало главы
+        if self._marker_command and self._markers:
+            hit = self.marker_at_x(event.x, tol=4)
+            if hit is not None:
+                self._marker_command(hit)
+                return
         ratio = max(0.0, min(1.0, event.x / self._width))
         if self._command:
             self._command(ratio)
@@ -866,6 +958,32 @@ class ClickableProgressbar(tk.Canvas):
     def set_value(self, value):
         self._value = max(0.0, min(1.0, value))
         self._draw()
+
+    def set_markers(self, chapters, duration):
+        """chapters: [{"start": сек, "title": str}] | [] — пересчитать засечки."""
+        self._markers = []
+        try:
+            if chapters and duration > 0:
+                self._markers = [
+                    (max(0.0, min(1.0, ch["start"] / duration)), ch["start"],
+                     ch.get("title") or "")
+                    for ch in chapters]
+        except Exception:
+            self._markers = []
+        self._draw()
+
+    def marker_at_x(self, x, tol=4):
+        """Глава рядом с координатой x (±tol px): (seconds, title) | None.
+        Ближайшая по расстоянию, чтобы соседние главы не спорили."""
+        if self._width <= 0 or not self._markers:
+            return None
+        best = None
+        best_d = tol + 1
+        for ratio, sec, title in self._markers:
+            d = abs(x - ratio * self._width)
+            if d <= tol and d < best_d:
+                best, best_d = (sec, title), d
+        return best
 
     def set_colors(self, bg_color, fill_color):
         """Перекраска при смене темы (фон дорожки + цвет заполнения)."""
@@ -1029,6 +1147,25 @@ class LRed:
         # мгновенно превращался бы в «Свои»)
         self._eq_seq = 0
         self._eq_preset_guard = False
+        # v1.4.0: живая смена скорости/тона — поколение обработки
+        self._speed_seq = 0
+        # v1.4.0: главы трека {(source, id): [{"start", "title"}]},
+        # поколение фетча и текущая подпись главы у прогресс-бара
+        self._chapters = {}
+        self._chapters_seq = 0
+        self._chapter_label_text = ""
+        # v1.4.0: умная предзагрузка следующего трека. _pf_gen растёт при
+        # старте трека, НЕ совпадающего с предзагружаемым, — фоновой скачке
+        # сигнал отмены; _pf_active_key/_pf_done_key защищают от повторов.
+        self._pf_lock = threading.Lock()
+        self._pf_thread = None
+        self._pf_active_key = None
+        self._pf_done_key = None
+        self._pf_gen = 0
+        self._pf_status = None
+        self._pf_event = threading.Event()
+        # v1.4.0: трек под курсором контекстного меню (радио/экспорт)
+        self._ctx_last_track = None
         # Сдвиг текста песни (калибровка ± из шапки панели), мс — глобальный,
         # как в Spotify: у некоторых треков/источников метки системно врут
         self._lyrics_shift_ms = int(self.config.get("lyrics_shift_ms", 0) or 0)
@@ -1064,6 +1201,7 @@ class LRed:
         self._setup_styles()
         self._build_ui()
         self._restore_eq_config()  # EQ переживает перезапуск (v1.3.19)
+        self._restore_speed_config()  # скорость/тон переживает перезапуск (v1.4.0)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self._pump_ui_queue()
         self._schedule_ui_update()
@@ -1919,8 +2057,15 @@ class LRed:
         self.progress_label.pack(side=tk.LEFT)
         self.progress_bar = ClickableProgressbar(prog, height=10, bg_color=COLORS["progress_bg"],
                                                   fill_color=COLORS["progress_fill"], command=self._on_progress_click,
+                                                  marker_command=self._on_chapter_click,
                                                   cursor="hand2")
         self.progress_bar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
+        # v1.4.0: текущая глава (кликабельные засечки на баре + подпись справа)
+        self.chapter_label = self._reg(tk.Label(prog, text="", bg=COLORS["bg"], fg=COLORS["accent"],
+                                      font=(self.ui_family, 8), anchor=tk.E), bg="bg", fg="accent")
+        self.chapter_label.pack(side=tk.RIGHT, padx=(6, 0))
+        self.progress_bar.bind("<Motion>", self._progress_hover)
+        self.progress_bar.bind("<Leave>", self._tooltip_hide)
 
         btn_row = self._reg(tk.Frame(right, bg=COLORS["bg"]), bg="bg")
         btn_row.pack(fill=tk.X, pady=(8, 0))
@@ -1965,6 +2110,14 @@ class LRed:
         self.sleep_label = self._reg(tk.Label(btn_row, text="", bg=COLORS["bg"], fg=COLORS["accent"],
                                     font=(self.ui_family, 9, "bold")), bg="bg", fg="accent")
         self.sleep_label.pack(side=tk.LEFT, padx=(4, 0))
+        # v1.4.0: скорость/тон (Nightcore / Slowed+Reverb) — диалог с ползунками
+        self.speed_btn = self._make_fa_btn(btn_row, FA["speed"], self._open_speed_dialog, font=self.fa_font_big)
+        self.speed_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self._add_tooltip(self.speed_btn, "tooltip_speed")
+        self.speed_label = self._reg(tk.Label(btn_row, text="", bg=COLORS["bg"], fg=COLORS["accent_dz"],
+                                    font=(self.ui_family, 9, "bold")), bg="bg", fg="accent_dz")
+        self.speed_label.pack(side=tk.LEFT, padx=(4, 0))
+        self._theme_ui_hooks.append(self._apply_speed_btn)
 
         vol = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
         self._vol_frame = vol  # цель горизонтальной распорки ряда (_apply_interface)
@@ -2097,6 +2250,9 @@ class LRed:
         # v1.3.29: «Копировать: исполнитель — трек» — поделиться треком одним
         # пунктом (строка + ссылка в буфер обмена)
         self.search_context.add_command(label=self.t("context_copy"), command=self._copy_from_search)
+        # v1.4.0: радио по треку и чистый экспорт на диск
+        self.search_context.add_command(label=self.t("radio_by_track"), command=self._radio_from_ctx)
+        self.search_context.add_command(label=self.t("export_save"), command=self._export_from_ctx)
 
         # Контекстное меню в Избранном (раньше его не было вообще)
         self.fav_context = self._reg(tk.Menu(self.root, tearoff=0, bg=COLORS["bg_tertiary"],
@@ -2108,6 +2264,9 @@ class LRed:
         self.fav_context.add_command(label=self.t("context_artist"), command=self._open_artist_from_fav)
         self.fav_context.add_command(label=self.t("info"), command=self._show_info_from_fav)
         self.fav_context.add_command(label=self.t("context_copy"), command=self._copy_from_fav)
+        # v1.4.0: радио по треку и чистый экспорт на диск
+        self.fav_context.add_command(label=self.t("radio_by_track"), command=self._radio_from_ctx)
+        self.fav_context.add_command(label=self.t("export_save"), command=self._export_from_ctx)
 
         # Контекстное меню ленты рекомендаций (v1.3.21)
         self.feed_context = self._reg(tk.Menu(self.root, tearoff=0, bg=COLORS["bg_tertiary"],
@@ -2119,6 +2278,9 @@ class LRed:
         self.feed_context.add_command(label=self.t("context_artist"), command=self._open_artist_from_feed)
         self.feed_context.add_command(label=self.t("info"), command=self._show_info_from_feed)
         self.feed_context.add_command(label=self.t("context_copy"), command=self._copy_from_feed)
+        # v1.4.0: радио по треку и чистый экспорт на диск
+        self.feed_context.add_command(label=self.t("radio_by_track"), command=self._radio_from_ctx)
+        self.feed_context.add_command(label=self.t("export_save"), command=self._export_from_ctx)
 
         # Контекстное меню плейлистов (v1.3.28): трек в плейлисте
         self.pl_context = self._reg(tk.Menu(self.root, tearoff=0, bg=COLORS["bg_tertiary"],
@@ -2130,6 +2292,18 @@ class LRed:
         self.pl_context.add_command(label=self.t("pl_ctx_remove"), command=self._pl_remove_track)
         self.pl_context.add_command(label=self.t("pl_ctx_info"), command=self._show_info_from_playlist)
         self.pl_context.add_command(label=self.t("context_copy"), command=self._copy_from_playlist)
+        # v1.4.0: радио по треку и чистый экспорт на диск
+        self.pl_context.add_command(label=self.t("radio_by_track"), command=self._radio_from_ctx)
+        self.pl_context.add_command(label=self.t("export_save"), command=self._export_from_ctx)
+
+        # v1.4.0: контекстное меню Очереди Nuclear (ПКМ по панели очереди)
+        self.queue_context = self._reg(tk.Menu(self.root, tearoff=0, bg=COLORS["bg_tertiary"],
+                                     fg=COLORS["fg"], activebackground=COLORS["hover"],
+                                     activeforeground=COLORS["fg"]),
+                                     bg="bg_tertiary", fg="fg", activebackground="hover", activeforeground="fg")
+        self.queue_context.add_command(label=self.t("context_play"), command=self._on_queue_double_click)
+        self.queue_context.add_command(label=self.t("radio_by_track"), command=self._radio_from_ctx)
+        self.queue_context.add_command(label=self.t("export_save"), command=self._export_from_ctx)
 
         # Контекстное меню списка плейлистов: экспорт в три формата
         self.pl_list_context = self._reg(tk.Menu(self.root, tearoff=0, bg=COLORS["bg_tertiary"],
@@ -2342,17 +2516,23 @@ class LRed:
         self.feed_context.entryconfigure(2, label=self.t("context_artist"))
         self.feed_context.entryconfigure(3, label=self.t("info"))
         self.feed_context.entryconfigure(4, label=self.t("context_copy"))  # v1.3.29
+        self.feed_context.entryconfigure(5, label=self.t("radio_by_track"))  # v1.4.0
+        self.feed_context.entryconfigure(6, label=self.t("export_save"))     # v1.4.0
         # Тултипы обновлять не нужно — текст берётся из ключа в момент наведения
         self.search_context.entryconfigure(0, label=self.t("context_add"))
         self.search_context.entryconfigure(1, label=self.t("context_play"))
         self.search_context.entryconfigure(2, label=self.t("context_artist"))
         self.search_context.entryconfigure(3, label=self.t("info"))
         self.search_context.entryconfigure(4, label=self.t("context_copy"))  # v1.3.29
+        self.search_context.entryconfigure(5, label=self.t("radio_by_track"))  # v1.4.0
+        self.search_context.entryconfigure(6, label=self.t("export_save"))     # v1.4.0
         self.fav_context.entryconfigure(0, label=self.t("context_play"))
         self.fav_context.entryconfigure(1, label=self.t("context_remove"))
         self.fav_context.entryconfigure(2, label=self.t("context_artist"))
         self.fav_context.entryconfigure(3, label=self.t("info"))
         self.fav_context.entryconfigure(4, label=self.t("context_copy"))  # v1.3.29
+        self.fav_context.entryconfigure(5, label=self.t("radio_by_track"))  # v1.4.0
+        self.fav_context.entryconfigure(6, label=self.t("export_save"))     # v1.4.0
         # v1.3.32: подписи навигации сайдбара Spotify и заголовок Очереди
         for _nav_key, _nav_btn in getattr(self, "sp_nav", {}).items():
             _nav_btn.configure(text=self._nav_label(_nav_key))
@@ -2365,6 +2545,15 @@ class LRed:
             self.pl_context.entryconfigure(2, label=self.t("pl_ctx_remove"))
             self.pl_context.entryconfigure(3, label=self.t("pl_ctx_info"))
             self.pl_context.entryconfigure(4, label=self.t("context_copy"))
+            self.pl_context.entryconfigure(5, label=self.t("radio_by_track"))  # v1.4.0
+            self.pl_context.entryconfigure(6, label=self.t("export_save"))     # v1.4.0
+        except Exception:
+            pass
+        # v1.4.0: меню Очереди Nuclear
+        try:
+            self.queue_context.entryconfigure(0, label=self.t("context_play"))
+            self.queue_context.entryconfigure(1, label=self.t("radio_by_track"))
+            self.queue_context.entryconfigure(2, label=self.t("export_save"))
         except Exception:
             pass
         # Карточка метаданных: перерисовать на текущем языке (без перекачки обложки)
@@ -2546,6 +2735,7 @@ class LRed:
             self.tree.selection_set(row)
             idx = int(self.tree.item(row).get("tags", ["0"])[0])
             track = self.current_results[idx] if 0 <= idx < len(self.current_results) else None
+            self._ctx_last_track = track
             if track and self.fav_mgr.is_favorite(track):
                 self.search_context.entryconfigure(0, label=self.t("context_remove"))
             else:
@@ -2769,6 +2959,7 @@ class LRed:
         row = self.pl_track_tree.identify_row(event.y)
         if row:
             self.pl_track_tree.selection_set(row)
+            self._ctx_last_track = self._ctx_track_for(self.pl_track_tree, event)
             self.pl_context.post(event.x_root, event.y_root)
 
     # ---------- импорт ----------
@@ -3414,6 +3605,7 @@ class LRed:
         row = self.rec_tree.identify_row(event.y)
         if row:
             self.rec_tree.selection_set(row)
+            self._ctx_last_track = self._ctx_track_for(self.rec_tree, event)
             self.feed_context.post(event.x_root, event.y_root)
 
     def _toggle_repeat(self):
@@ -4036,6 +4228,18 @@ class LRed:
         клик по другому треку во время загрузки отрабатывает мгновенно."""
         self._play_seq += 1
         seq = self._play_seq
+        # v1.4.0: предзагрузка. Клик по ДРУГОМУ треку отменяет фоновую скачку
+        # (_pf_gen растёт -> cancel_check), клик по предзагружаемому — даёт
+        # ей докачаться (_wait_prefetch в воркере дождётся файл мгновенно).
+        _pf_track = self.current_results[idx] if 0 <= idx < len(self.current_results) else None
+        _pf_key = self._track_key(_pf_track) if _pf_track else None
+        try:
+            with self._pf_lock:
+                if self._pf_active_key is not None and _pf_key != self._pf_active_key:
+                    self._pf_gen += 1
+                self._pf_done_key = None
+        except Exception:
+            pass
         if start_at is None:
             # Любой другой запуск — сохранённая позиция возобновления больше
             # не ждёт (пользователь ушёл играть другое)
@@ -4059,6 +4263,11 @@ class LRed:
 
         track = self.current_results[idx]
         source = track.get("source", "unknown")
+
+        # v1.4.0: этот трек сейчас предзагружается? Дождаться фоновой скачки —
+        # файл почти готов, старт будет мгновенным (иначе две скачки пишут
+        # один файл). Пользователь ушёл на другой трек — выходим без ожидания.
+        self._wait_prefetch(track, seq)
 
         self._ui(lambda: self.meta_genre_label.configure(text=""))
         self._ui(lambda: self.meta_album_label.configure(text=""))
@@ -4114,6 +4323,7 @@ class LRed:
                     if os.path.exists(candidate) and os.path.getsize(candidate) >= 100 * 1024:
                         cached_file = candidate
                         break
+                chapters_box = {}  # v1.4.0: главы из той же выгрузки (без нового запроса)
                 if cached_file:
                     log_info(f"[YT] Cache: {cached_file}")
                     file_path = cached_file
@@ -4125,6 +4335,7 @@ class LRed:
                         cancel_check=lambda s=seq: s != self._play_seq,
                         allow_explicit=self.yt18_enabled,
                         cookies=self.yt_cookies,
+                        chapters_out=chapters_box,
                     )
                     if seq != self._play_seq:
                         return
@@ -4313,6 +4524,12 @@ class LRed:
 
             # Текст песни: если панель открыта — грузим в фоне (лениво, low-end)
             self._lyrics_on_track_start(track)
+            # v1.4.0: главы трека (метки на прогресс-баре). Для YouTube главы
+            # приходят из выгрузки (chapters_box) или лёгким фетч-запросом.
+            self._chapters_on_track_start(
+                track,
+                api_chapters=chapters_box.get("chapters") if source == "youtube" else None,
+                description=chapters_box.get("description") if source == "youtube" else None)
 
         except Exception as e:
             log_error(f"[{source.upper()}] Error", e)
@@ -5044,6 +5261,7 @@ class LRed:
         row = self.fav_tree.identify_row(event.y)
         if row:
             self.fav_tree.selection_set(row)
+            self._ctx_last_track = self._ctx_track_for(self.fav_tree, event)
             self.fav_context.post(event.x_root, event.y_root)
 
     def _play_track_ref(self, track):
@@ -5130,6 +5348,7 @@ class LRed:
         self.play_btn.configure(text=FA["play"])
         self.progress_bar.set_value(0)
         self.progress_label.configure(text="0:00 / 0:00")
+        self._reset_chapters_ui()  # v1.4.0: главы остановленного трека не актуальны
         self.meta_genre_label.configure(text="")
         self.meta_album_label.configure(text="")
         self.meta_bio_label.configure(text="")
@@ -5214,12 +5433,16 @@ class LRed:
             if self.player.duration > 0:
                 self.progress_bar.set_value(pos / self.player.duration)
             self.progress_label.configure(text=self.player.get_progress_str())
+            # v1.4.0: подпись текущей главы у прогресс-бара
+            self._update_chapter_label(pos)
             # Текст песни: подсветка текущей строки (только при открытой панели)
             if self._lyrics_open and self.lyrics_panel is not None:
                 try:
                     self.lyrics_panel.update_position(pos)
                 except tk.TclError:
                     pass
+        # v1.4.0: умная предзагрузка следующего трека (сам стережёт порог)
+        self._prefetch_tick()
         self._update_job = self.root.after(250, self._schedule_ui_update)
 
     # ============================================================
@@ -5551,10 +5774,20 @@ class LRed:
         self._eq_restart_id = self.root.after(400, self._eq_apply_now)
 
     def _eq_apply_now(self):
-        """Пересчитать EQ для играющего трека. ffmpeg в worker-потоке —
-        GUI не зависает на секунды, как раньше (subprocess.run блокировал
-        главный поток до 90 с). Не играем — параметры уже сохранены,
-        следующий трек возьмёт их при старте."""
+        """Пересчитать звуковые варианты играющего трека (EQ + скорость/тон).
+        ffmpeg в worker-потоке — GUI не зависает на секунды, как раньше
+        (subprocess.run блокировал главный поток до 90 с). Не играем —
+        параметры уже сохранены, следующий трек возьмёт их при старте."""
+        self._variants_apply_now()
+
+    def _speed_apply_now(self):
+        """Пересчитать скорость/тон играющего трека (EQ сверху, если включён)."""
+        self._variants_apply_now()
+
+    def _variants_apply_now(self):
+        """Единый пайплайн v1.4.0: apply_eq(orig) -> apply_speed(eq-выход) ->
+        подмена файла на лету с сохранением позиции. Один воркер на обе живые
+        смены (EQ и скорость), чтобы две обработки не гонялись за одним файлом."""
         if not self.player.is_playing:
             return
         if self.current_track_idx < 0 or self.current_track_idx >= len(self.current_results):
@@ -5562,40 +5795,761 @@ class LRed:
         orig = getattr(self.player, "_current_original", None)
         if not orig or not os.path.exists(orig):
             return  # нет исходника (трек ещё качается) — применится при следующем старте
-        self._eq_seq += 1
-        seq = self._eq_seq
+        self._speed_seq += 1
+        seq = self._speed_seq
         play_seq = self._play_seq
-        self._ui_set_status(self.t("eq_processing"))
-        log_info(f"[EQ] Live apply: enabled={self.player.eq_enabled} preset={self.player.eq_preset}")
+        self._ui_set_status(self.t("speed_processing") if self.player.speed_enabled()
+                            else self.t("eq_processing"))
+        log_info(f"[SOUND] Live apply: eq={self.player.eq_enabled}/{self.player.eq_preset} "
+                 f"speed={self.player.speed_rate}/pitch={self.player.pitch_semitones}")
 
         def worker():
+            f = None
+            rate = 1.0
             try:
-                if self.player.eq_enabled:
-                    eqf = self.player.apply_eq(orig)
-                else:
-                    eqf = orig  # «Выкл» — подменяем обратно исходником
+                f = self.player.apply_eq(orig) if self.player.eq_enabled else orig
+                if self.player.speed_enabled() and f:
+                    sp = self.player.apply_speed(f)
+                    if sp and sp != f:
+                        f = sp
+                        rate = self.player._speed_active_for(True)
             except Exception as e:
-                log_error("EQ worker", e)
-                eqf = None
-            self._ui(lambda f=eqf, s=seq, ps=play_seq: self._eq_swapped(f, s, ps))
+                log_error("Variants worker", e)
+                f = None
+            self._ui(lambda ff=f, r=rate, s=seq, ps=play_seq: self._variants_swapped(ff, r, s, ps))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _eq_swapped(self, eqf, seq, play_seq):
+    def _variants_swapped(self, f, rate, seq, play_seq):
         """ffmpeg закончил: подменяем файл, если трек и позиция актуальны."""
-        if seq != self._eq_seq or play_seq != self._play_seq:
-            return  # трек сменили / пресет трогают снова — результат не актуален
-        if not eqf:
-            self._ui_set_status(self.t("eq_error"))
+        if seq != self._speed_seq or play_seq != self._play_seq:
+            return  # трек сменили / параметры трогают снова — результат не актуален
+        if not f:
+            self._ui_set_status(self.t("speed_error") if self.player.speed_enabled()
+                                else self.t("eq_error"))
             self.root.after(1500, self._restore_status)
             return
-        ok = self.player.swap_eq_file(eqf)
-        self._ui_set_status(self.t("eq_applied") if ok else self.t("eq_error"))
+        ok = self.player.swap_file(f, rate=rate)
+        if ok:
+            self._ui_set_status(self.t("speed_applied") if self.player.speed_enabled()
+                                else self.t("eq_applied"))
+        else:
+            self._ui_set_status(self.t("speed_error") if self.player.speed_enabled()
+                                else self.t("eq_error"))
         try:
             gc.collect()  # после пайплайна ffmpeg/PIL cycles не копим
         except Exception:
             pass
         self.root.after(1500, self._restore_status)
+
+    # ============================================================
+    # СКОРОСТЬ / ТОН (v1.4.0) — Nightcore / Slowed+Reverb
+    # ============================================================
+    def _restore_speed_config(self):
+        cfg = self.config.get("speed") or {}
+        try:
+            rate = max(0.75, min(1.5, float(cfg.get("rate", 1.0))))
+        except Exception:
+            rate = 1.0
+        try:
+            pitch = max(-6.0, min(6.0, float(cfg.get("pitch", 0.0))))
+        except Exception:
+            pitch = 0.0
+        self.player.speed_rate = rate
+        self.player.pitch_semitones = pitch
+        self.player.speed_reverb = bool(cfg.get("echo", False))
+        self._update_speed_badge()
+
+    def _save_speed_config(self):
+        self.config["speed"] = {
+            "rate": float(self.player.speed_rate),
+            "pitch": float(self.player.pitch_semitones),
+            "echo": bool(self.player.speed_reverb),
+        }
+        save_config(self.config)
+
+    def _update_speed_badge(self):
+        """Подпись у кнопки: активные значения скорости/тона или пусто."""
+        try:
+            if self.player.speed_enabled():
+                self.speed_label.configure(text=self.t(
+                    "speed_active", f"{self.player.speed_rate:.2f}x",
+                    f"{self.player.pitch_semitones:+.1f}").strip())
+            else:
+                self.speed_label.configure(text="")
+        except Exception:
+            pass
+
+    def _apply_speed_btn(self):
+        """Хук темы: кнопка подсвечена акцентом, когда скорость/тон активны."""
+        try:
+            active = self.player.speed_enabled()
+            self.speed_btn.configure(fg=COLORS["accent"] if active else COLORS["fg"])
+        except Exception:
+            pass
+
+    def _open_speed_dialog(self):
+        if getattr(self, "_speed_win", None) is not None:
+            try:
+                self._speed_win.lift()
+                self._speed_win.focus_set()
+                return
+            except tk.TclError:
+                self._speed_win = None
+        win = tk.Toplevel(self.root)
+        self._speed_win = win
+        win.title(self.t("speed_title"))
+        win.configure(bg=COLORS["bg"])
+        win.transient(self.root)
+        win.resizable(False, False)
+        self._dialog_themed = []
+        dlg = lambda w, **spec: self._dialog_themed.append((w, spec)) or w
+
+        def _destroyed(e=None):
+            if e is not None and e.widget is not win:
+                return
+            self._dialog_themed = []
+            if self._speed_win is win:
+                self._speed_win = None
+
+        win.bind("<Destroy>", _destroyed)
+        win.bind("<Escape>", lambda _e: win.destroy())
+
+        dlg(tk.Label(win, text=self.t("speed_title"), bg=COLORS["bg"], fg=COLORS["fg"],
+                     font=(self.ui_family, 12, "bold"), anchor="w"),
+            bg="bg", fg="fg").pack(fill="x", padx=16, pady=(12, 2))
+        dlg(tk.Label(win, text="Nightcore / Slowed + Reverb — asetrate + aresample + atempo + aecho",
+                     bg=COLORS["bg"], fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor="w"),
+            bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(0, 8))
+
+        rate_var = tk.DoubleVar(value=float(self.player.speed_rate))
+        pitch_var = tk.DoubleVar(value=float(self.player.pitch_semitones))
+        echo_var = tk.BooleanVar(value=bool(self.player.speed_reverb))
+        guard = {"on": False}  # пресеты двигают слайдеры — не считать это ручным вводом
+
+        def _apply_params():
+            try:
+                self.player.speed_rate = max(0.75, min(1.5, float(rate_var.get())))
+                self.player.pitch_semitones = max(-6.0, min(6.0, float(pitch_var.get())))
+                self.player.speed_reverb = bool(echo_var.get())
+            except Exception:
+                return
+            self._update_speed_badge()
+            self._apply_speed_btn()
+            self._save_speed_config()
+            if hasattr(self, "_speed_restart_id"):
+                try:
+                    self.root.after_cancel(self._speed_restart_id)
+                except Exception:
+                    pass
+            self._speed_restart_id = self.root.after(500, self._speed_apply_now)
+
+        def _on_param(_v=None):
+            if guard["on"]:
+                return
+            _apply_params()
+
+        row1 = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        row1.pack(fill="x", padx=16, pady=(4, 0))
+        dlg(tk.Label(row1, text=self.t("speed_tempo"), bg=COLORS["bg"], fg=COLORS["fg"],
+                     font=(self.ui_family, 10), width=16, anchor="w"),
+            bg="bg", fg="fg").pack(side=tk.LEFT)
+        dlg(tk.Scale(row1, from_=0.75, to=1.5, resolution=0.05, orient=tk.HORIZONTAL,
+                     variable=rate_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                     highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
+                     activebackground=COLORS["accent"], showvalue=True, length=180,
+                     sliderlength=14, width=14, bd=0, command=_on_param),
+            bg="bg", fg="fg_secondary", troughcolor="bg_tertiary",
+            activebackground="accent").pack(side=tk.LEFT, padx=(6, 0))
+
+        row2 = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        row2.pack(fill="x", padx=16, pady=(4, 0))
+        dlg(tk.Label(row2, text=self.t("speed_pitch"), bg=COLORS["bg"], fg=COLORS["fg"],
+                     font=(self.ui_family, 10), width=16, anchor="w"),
+            bg="bg", fg="fg").pack(side=tk.LEFT)
+        dlg(tk.Scale(row2, from_=-6, to=6, resolution=1, orient=tk.HORIZONTAL,
+                     variable=pitch_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                     highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
+                     activebackground=COLORS["accent"], showvalue=True, length=180,
+                     sliderlength=14, width=14, bd=0, command=_on_param),
+            bg="bg", fg="fg_secondary", troughcolor="bg_tertiary",
+            activebackground="accent").pack(side=tk.LEFT, padx=(6, 0))
+
+        row3 = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        row3.pack(fill="x", padx=16, pady=(6, 0))
+        echo_cb = dlg(tk.Checkbutton(row3, text=self.t("speed_echo"), variable=echo_var,
+                                     command=_on_param, bg=COLORS["bg"], fg=COLORS["fg"],
+                                     activebackground=COLORS["bg"], selectcolor=COLORS["bg_tertiary"],
+                                     highlightthickness=0, bd=0, font=(self.ui_family, 10)),
+                      bg="bg", fg="fg", activebackground="bg", selectcolor="bg_tertiary")
+        echo_cb.pack(side=tk.LEFT)
+
+        presets = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        presets.pack(fill="x", padx=16, pady=(10, 0))
+
+        def _preset(rate, pitch, echo):
+            def handler():
+                guard["on"] = True
+                try:
+                    rate_var.set(rate)
+                    pitch_var.set(pitch)
+                    echo_var.set(echo)
+                finally:
+                    guard["on"] = False
+                _apply_params()
+            return handler
+
+        for label, args in ((self.t("speed_preset_nc"), (1.25, 2.0, False)),
+                            (self.t("speed_preset_slowed"), (0.85, -1.0, True)),
+                            (self.t("speed_preset_off"), (1.0, 0.0, False))):
+            dlg(tk.Button(presets, text=label, command=_preset(*args),
+                          bg=COLORS["bg_tertiary"], fg=COLORS["fg"], activebackground=COLORS["hover"],
+                          activeforeground=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                          font=(self.ui_family, 9), padx=10, pady=4),
+                bg="bg_tertiary", fg="fg", activebackground="hover",
+                activeforeground="fg").pack(side=tk.LEFT, padx=(0, 6))
+
+        dlg(tk.Button(win, text="OK",
+                      command=win.destroy, bg=COLORS["accent"], fg="#FFFFFF",
+                      activebackground=COLORS["hover"], relief=tk.FLAT, cursor="hand2",
+                      font=(self.ui_family, 9, "bold"), padx=14, pady=4),
+            bg="accent", fg="fg", activebackground="hover").pack(pady=(12, 12))
+
+        self._apply_speed_btn()
+
+    # ============================================================
+    # ГЛАВЫ ТРЕКА (v1.4.0) — кликабельные метки на прогресс-баре
+    # ============================================================
+    def _on_chapter_click(self, hit):
+        """Клик по засечке главы: перемотка на её начало."""
+        try:
+            sec, title = hit
+        except Exception:
+            return
+        dur = self.player.duration
+        if dur <= 0:
+            return
+        self.player.seek(float(sec))
+        self.progress_bar.set_value(float(sec) / dur)
+        self.progress_label.configure(text=self._fmt_time(sec) + " / " + self._fmt_time(dur))
+        self._ui_set_status(f"⤷ {title}" if title else f"➤ {self._fmt_time(sec)}")
+        self.root.after(1200, self._restore_status)
+
+    def _progress_hover(self, event):
+        """Наведение на прогресс-бар: подсказка «время — глава» у засечки."""
+        hit = self.progress_bar.marker_at_x(event.x, tol=6)
+        if hit is None:
+            self._tooltip_hide()
+            return
+        sec, title = hit
+        text = f"{self._fmt_time(sec)} — {title}" if title else self._fmt_time(sec)
+        self._show_tooltip_at(text, event.x_root, event.y_root - 8)
+
+    @staticmethod
+    def _track_chapters_key(track):
+        try:
+            return (track.get("source"), str(track.get("id")))
+        except Exception:
+            return None
+
+    def _reset_chapters_ui(self):
+        self._chapter_label_text = ""
+        try:
+            self.chapter_label.configure(text="")
+            self.progress_bar.set_markers([], 0)
+        except Exception:
+            pass
+
+    def _apply_current_chapters(self):
+        """Наложить главы текущего трека на прогресс-бар (GUI-поток)."""
+        track = self._current_playing_track()
+        if not track or self.player.duration <= 0:
+            return
+        chs = self._chapters.get(self._track_chapters_key(track))
+        if chs:
+            self.progress_bar.set_markers(chs, self.player.duration)
+
+    def _store_chapters(self, track, api_chapters, description, duration):
+        """normalize_chapters + кэш на сессию. Возвращает список глав ([] — нет)."""
+        chs = normalize_chapters(api_chapters, description, duration)
+        key = self._track_chapters_key(track)
+        if key:
+            if chs:
+                self._chapters[key] = chs
+            else:
+                self._chapters.pop(key, None)
+        return chs
+
+    def _chapters_on_track_start(self, track, api_chapters=None, description=None):
+        """Смена трека: сброс меток; YouTube — главы из выгрузки (без нового
+        запроса), из сессии-кэша или лёгким fetch_chapters.
+        Вызывается из worker-потока _play_track_worker — Tk трогаем только
+        через _ui (очередь GUI-потока)."""
+        self._chapters_seq += 1
+        seq = self._chapters_seq
+        self._ui(self._reset_chapters_ui)
+        if not track or track.get("source") != "youtube":
+            return
+        key = self._track_chapters_key(track)
+        # v1.4.0: главы пришли из той же выгрузки (chapters_box) — кладём
+        # сразу, сети не нужно
+        if api_chapters:
+            chs = self._store_chapters(track, api_chapters, description, 0)
+            if chs:
+                self._ui(self._apply_current_chapters)
+            return
+        if key and self._chapters.get(key):
+            self._ui(self._apply_current_chapters)
+            return
+        url = track.get("url") or ""
+        if not url:
+            return
+
+        def worker():
+            res = None
+            try:
+                res = self.yt_api.fetch_chapters(url)
+            except Exception as e:
+                log_error("Chapters fetch", e)
+            chs = []
+            if res:
+                chs = self._store_chapters(track, res.get("chapters"),
+                                           res.get("description"), 0) or []
+            if chs and seq == self._chapters_seq:
+                self._ui(self._apply_current_chapters)
+                self._ui_set_status(self.t("chapters_fetched", len(chs)))
+                self.root.after(1500, self._restore_status)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_chapter_label(self, pos):
+        """Подпись текущей главы справа от прогресс-бара."""
+        track = self._current_playing_track()
+        chs = self._chapters.get(self._track_chapters_key(track)) if track else None
+        text = ""
+        if chs:
+            cur = None
+            for ch in chs:
+                if ch.get("start", 0) <= pos:
+                    cur = ch
+                else:
+                    break
+            if cur and cur.get("title"):
+                text = cur["title"][:34]
+        if text != self._chapter_label_text:
+            self._chapter_label_text = text
+            try:
+                self.chapter_label.configure(text=text)
+            except tk.TclError:
+                pass
+
+    # ============================================================
+    # «РАДИО ПО ТРЕКУ» (v1.4.0) — очередь из похожих треков
+    # ============================================================
+    @staticmethod
+    def dedup_related(seed, rels, failed_keys=()):
+        """Фильтр радио: без сида, без дублей по ключу, без битых и локальных.
+        Лежит на LRed, чтобы тесты звали честную реализацию без приложения."""
+        try:
+            seed_key = (seed.get("source"), str(seed.get("id")))
+        except Exception:
+            seed_key = None
+        seen = {seed_key}
+        out = []
+        for t in rels or []:
+            if not isinstance(t, dict):
+                continue
+            src, tid = t.get("source"), t.get("id")
+            if not src or tid is None or src in ("local", "stream"):
+                continue
+            k = (src, str(tid))
+            if k in seen or k in set(failed_keys or ()):
+                continue
+            seen.add(k)
+            out.append(t)
+        return out
+
+    def _radio_from_ctx(self):
+        track = self._ctx_last_track or self._current_playing_track()
+        if track:
+            self._start_radio(track)
+
+    def _start_radio(self, seed):
+        """Собрать очередь радио вокруг трека. Если он прямо сейчас играет —
+        играющий трек продолжает звучать, очередь заполняется похожими."""
+        if not seed:
+            return
+        keep_playing = (self._track_key(self._current_playing_track() or {}) == self._track_key(seed)
+                        and (self.player.is_playing or self.player.is_paused))
+        self._ui_set_status(self.t("radio_searching"))
+        threading.Thread(target=self._radio_worker, args=(dict(seed), keep_playing), daemon=True).start()
+
+    def _radio_worker(self, seed, keep_playing):
+        rels = []
+        try:
+            src = seed.get("source")
+            if src == "soundcloud" and seed.get("id") and self.sc_api.client_id:
+                rels = self.sc_api.get_related(seed["id"], limit=RADIO_SIZE) or []
+            elif src == "audius" and seed.get("id"):
+                rels = self.au_api.get_related(seed["id"], limit=RADIO_SIZE) or []
+            elif src == "youtube" and seed.get("id"):
+                rels = self.yt_api.get_radio(seed["id"], limit=RADIO_SIZE) or []
+        except Exception as e:
+            log_error("Radio native", e)
+        # Мало живых related — добираем поиском по артисту (как fallback-цепочка)
+        if len(rels) < RADIO_MIN_FILL:
+            artist = (seed.get("artist") or "").strip()
+            q = f"{artist} {seed.get('title', '')}".strip()
+            getters = []
+            if self.sc_api.client_id and artist:
+                getters.append(lambda: self.sc_api.search(artist, limit=10))
+            getters.append(lambda: self.au_api.search(q, limit=10))
+            getters.append(lambda: self.hh_api.search(q, limit=10))
+            for g in getters:
+                try:
+                    rels.extend(g() or [])
+                except Exception as e:
+                    log_error("Radio fill", e)
+                if len(rels) >= RADIO_SIZE:
+                    break
+        uniq = self.dedup_related(seed, rels, self._failed_keys)[:RADIO_SIZE]
+
+        def apply():
+            if not uniq:
+                self._ui_set_status(self.t("radio_empty"))
+                self.root.after(1800, self._restore_status)
+                return
+            self.current_results = [seed] + uniq
+            self.playlist_context = "search"
+            self._failed_keys.clear()
+            # 🔀 новый список = новый проход перемешивания
+            self._shuffle_list = None
+            self._shuffle_played = set()
+            if keep_playing:
+                self.current_track_idx = 0
+                self._highlight_playing()
+            else:
+                self.play_track(0)
+            self._refresh_queue_panel()
+            self._ui_set_status(self.t("radio_filled", len(uniq)))
+            self.root.after(2500, self._restore_status)
+
+        self._ui(apply)
+
+    # ============================================================
+    # УМНАЯ ПРЕДЗАГРУЗКА СЛЕДУЮЩЕГО ТРЕКА (v1.4.0)
+    # За N секунд до конца текущего трека следующий качается в кэш в фоне:
+    # пауз между треками на медленном интернете больше нет.
+    # ============================================================
+    def _prefetch_sec(self):
+        try:
+            v = int(self.config.get("queue", {}).get("prefetch_sec", PREFETCH_DEFAULT_SEC))
+        except Exception:
+            v = PREFETCH_DEFAULT_SEC
+        return max(0, min(120, v))
+
+    def _next_queue_index(self):
+        """Кандидат «следующего» трека очереди. Рекомендации в конце списка
+        не предугадываем; в режиме shuffle выбор делается в момент перехода —
+        предзагрузка честно пропускается. None — предзагрузить нечего."""
+        n = len(self.current_results)
+        if n == 0 or self.repeat_one:
+            return None
+        if self.shuffle_mode and n > 1:
+            return None
+        nxt = self.current_track_idx + 1
+        if 0 <= nxt < n:
+            return nxt
+        if self.loop_enabled:
+            return 0
+        return None
+
+    def _prefetch_tick(self):
+        """Вызывается из тика UI (раз в 250 мс, копеечный по цене)."""
+        try:
+            sec = self._prefetch_sec()
+            if sec <= 0:
+                return
+            if not self.player.is_playing or self.player.is_paused:
+                return
+            dur = self.player.duration
+            if dur <= 0:
+                return
+            remaining = dur - self.player.get_position()
+            if remaining <= 0.5 or remaining > sec:
+                return
+            nxt = self._next_queue_index()
+            if nxt is None:
+                return
+            track = self.current_results[nxt]
+            if not isinstance(track, dict) or track.get("age_restricted"):
+                return
+            key = self._track_key(track)
+            if not key or key == self._track_key(self._current_playing_track() or {}):
+                return
+            with self._pf_lock:
+                if self._pf_active_key is not None:
+                    return
+                self._pf_active_key = key
+                self._pf_done_key = None
+                self._pf_status = None
+                self._pf_event.clear()
+                gen = self._pf_gen
+            self._pf_thread = threading.Thread(target=self._prefetch_worker, args=(track, gen), daemon=True)
+            self._pf_thread.start()
+            log_info(f"[PREFETCH] Старт фоновой скачки: {str(track.get('title', ''))[:40]}")
+        except Exception as e:
+            log_error("Prefetch tick", e)
+
+    def _prefetch_resolve_url(self, track):
+        """URL фоновой скачки (зеркало веток _play_track_worker). None — не умеем."""
+        try:
+            source = track.get("source")
+            if source == "deezer":
+                return self.dz_api.get_stream_url(track["id"])
+            if source == "itunes":
+                return self.it_api.get_stream_url(track["id"])
+            if source == "hearthis":
+                return track.get("stream_url") or self.hh_api.get_stream_url(track["id"])
+            if source == "audius":
+                return self.au_api.get_stream_url(track["id"])
+            if source == "soundcloud":
+                return self.sc_api.get_stream_url(track["id"])
+            if source == "ccmixter":
+                return track.get("url") or self.ccm_api.get_stream_url(track["id"])
+            if source == "bandcamp":
+                res = self.bc_api.get_stream_url(track.get("url", ""))
+                return res[0] if isinstance(res, tuple) else res
+        except Exception as e:
+            log_error("Prefetch resolve", e)
+        return None
+
+    def _yt_cached_path(self, track):
+        """Закэшированный YouTube-файл (любой поддержанный ext) | None."""
+        base = os.path.join(self.player.cache_dir, f"youtube_{track.get('id', 'no_id')}")
+        for ext in ("mp3", "webm", "m4a", "ogg", "opus"):
+            cand = f"{base}.{ext}"
+            try:
+                if os.path.exists(cand) and os.path.getsize(cand) >= 100 * 1024:
+                    return cand
+            except OSError:
+                continue
+        return None
+
+    def _pf_download_track(self, track, cancel_check=None):
+        """Скачать трек в кэш БЕЗ воспроизведения (предзагрузка / экспорт).
+        Возвращает путь файла | None."""
+        try:
+            source = track.get("source")
+            if source in ("local", "stream", None):
+                return None
+            if source == "youtube":
+                cached = self._yt_cached_path(track)
+                if cached:
+                    return cached
+                url = track.get("url") or f"https://www.youtube.com/watch?v={track.get('id')}"
+                base = os.path.join(self.player.cache_dir, f"youtube_{track.get('id', 'no_id')}")
+                res = self.yt_api.download_track(url, base, cancel_check=cancel_check,
+                                                 allow_explicit=self.yt18_enabled,
+                                                 cookies=self.yt_cookies)
+                if isinstance(res, str) and res not in (CANCELLED, "AGE_RESTRICTED", "AGE_FAILED") \
+                        and os.path.exists(res):
+                    return res
+                return None
+            url = self._prefetch_resolve_url(track)
+            if not url:
+                return None
+            res = self.player.prefetch_url(url, track, cancel_check=cancel_check)
+            if isinstance(res, str) and res != CANCELLED and os.path.exists(res):
+                return res
+            return None
+        except Exception as e:
+            log_error("PF download", e)
+            return None
+
+    def _prefetch_worker(self, track, gen):
+        def cancelled():
+            return self._pf_gen != gen
+
+        path = self._pf_download_track(track, cancel_check=cancelled)
+        ok = bool(path)
+        with self._pf_lock:
+            self._pf_status = "ok" if ok else ("cancel" if self._pf_gen != gen else "fail")
+            self._pf_done_key = self._track_key(track)
+            self._pf_active_key = None
+        self._pf_event.set()
+
+        def _notify():
+            if self._pf_gen != gen:
+                return  # играет уже другой трек — предзагрузка неактуальна
+            if ok:
+                self._ui_set_status(self.t("prefetched"))
+            elif self._pf_status == "fail":
+                self._ui_set_status(self.t("prefetch_fail"))
+            else:
+                return
+            self.root.after(1500, self._restore_status)
+
+        self._ui(_notify)
+
+    def _wait_prefetch(self, track, seq):
+        """Клик по треку, который прямо сейчас предзагружается: ждём
+        завершения фоновой скачки (файл уже частично готов — это быстрее
+        повторной скачки). Пользователь ушёл на другой трек — выходим."""
+        key = self._track_key(track)
+        if not key or seq != self._play_seq:
+            return
+        with self._pf_lock:
+            active = (self._pf_active_key == key and self._pf_thread is not None
+                      and self._pf_thread.is_alive())
+        if not active:
+            return
+        log_info(f"[PREFETCH] Ожидание фоновой скачки: {str(track.get('title', ''))[:40]}")
+        waited = 0.0
+        while seq == self._play_seq and waited < PREFETCH_WAIT_CAP:
+            if self._pf_event.wait(0.2):
+                return
+            waited += 0.2
+            with self._pf_lock:
+                active = (self._pf_active_key == key and self._pf_thread is not None
+                          and self._pf_thread.is_alive())
+            if not active:
+                return
+
+    # ============================================================
+    # ЧИСТЫЙ ЭКСПОРТ (v1.4.0): «Сохранить на диск» с обложкой и тегами
+    # ============================================================
+    def _is_current(self, track):
+        return self._track_key(track) == self._track_key(self._current_playing_track() or {})
+
+    def _resolve_cover_path(self, track):
+        """Путь к обложке трека в кэше обложек (скачиваем при отсутствии).
+        None — обложки нет (экспорт пройдёт без неё)."""
+        url = track.get("artwork_url") or ""
+        if not url and self._is_current(track):
+            url = (getattr(self, "_last_meta", {}) or {}).get("album_image") or ""
+        if not url:
+            return None
+        try:
+            p = get_cache_path(url, "covers")
+            if os.path.exists(p):
+                return str(p)
+            downloaders = {"soundcloud": self.sc_api, "bandcamp": self.bc_api,
+                           "deezer": self.dz_api, "itunes": self.it_api,
+                           "audius": self.au_api, "hearthis": self.hh_api,
+                           "ccmixter": self.ccm_api}
+            api = downloaders.get(track.get("source"))
+            if api is not None:
+                cp = api.download_cover(url)
+                if cp and os.path.exists(cp):
+                    return cp
+            if download_image_urllib(url, str(p)):
+                return str(p)
+        except Exception as e:
+            log_error("Export cover", e)
+        return None
+
+    def _export_from_ctx(self):
+        track = self._ctx_last_track
+        if track:
+            self._export_track_dialog(track)
+
+    def _export_track_dialog(self, track):
+        """ПКМ -> «Сохранить на диск…»: путь спрашиваем сразу (GUI-поток),
+        скачивание/экспорт — в worker-потоке."""
+        if not isinstance(track, dict):
+            return
+        from exporter import safe_name
+        artist = safe_name(track.get("artist", "") or "Artist")
+        title = safe_name(track.get("title", "") or "Title")
+        default = f"{self.t('export_default_name', artist, title)}.mp3"
+        path = filedialog.asksaveasfilename(
+            parent=self.root, title=self.t("export_save"),
+            initialfile=default, defaultextension=".mp3",
+            filetypes=[(self.t("export_mp3"), "*.mp3"),
+                       (self.t("export_ogg"), "*.ogg"),
+                       ("All files", "*.*")])
+        if not path:
+            return
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".mp3", ".ogg"):
+            path += ".mp3"
+        self._ui_set_status(self.t("export_preparing"))
+        threading.Thread(target=self._export_worker, args=(dict(track), path), daemon=True).start()
+
+    def _export_worker(self, track, dest_path):
+        try:
+            # Трек не в кэше? Честно качаем сначала (тот же пайплайн предзагрузки)
+            self._ui_set_status(self.t("export_downloading"))
+            src = self._pf_download_track(track)
+            if not src and track.get("source") == "local":
+                src = track.get("url") or ""
+            if not src or not os.path.exists(src):
+                self._ui_set_status(self.t("export_fail", "файл недоступен"))
+                self.root.after(2500, self._restore_status)
+                return
+            from exporter import export_track
+            cover = self._resolve_cover_path(track)
+            meta = {
+                "artist": track.get("artist", ""),
+                "title": track.get("title", ""),
+                "album": track.get("album", ""),
+                "year": track.get("year", ""),
+                "genre": track.get("genre", ""),
+            }
+            if self._is_current(track) and getattr(self, "_last_meta", None):
+                # у играющего трека метаданные богаче (альбом/год из мета-источника)
+                meta["album"] = meta.get("album") or (self._last_meta.get("album") or "")
+                meta["year"] = meta.get("year") or (self._last_meta.get("year") or "")
+                meta["genre"] = meta.get("genre") or \
+                    (", ".join(self._last_meta.get("tags") or [])[:40])
+            out = export_track(src, dest_path, meta, cover)
+            if out:
+                self._ui_set_status(self.t("export_done", os.path.basename(out)))
+            else:
+                self._ui_set_status(self.t("export_fail", os.path.basename(dest_path)))
+        except Exception as e:
+            log_error("Export worker", e)
+            self._ui_set_status(self.t("export_fail", str(e)[:60]))
+        self.root.after(2500, self._restore_status)
+
+    # ============================================================
+    # КОНТЕКСТ: трек под курсором (радио/экспорт из любого списка)
+    # ============================================================
+    def _ctx_track_for(self, tree, event):
+        """Трек под курсором ПКМ для дерева контекстного меню.
+        Каждый список — своя маппинг tags[0] -> трек."""
+        try:
+            row = tree.identify_row(event.y)
+            if not row:
+                return None
+            idx = int((tree.item(row).get("tags") or ["-1"])[0])
+        except Exception:
+            return None
+        if tree is self.tree:
+            return self.current_results[idx] if 0 <= idx < len(self.current_results) else None
+        if tree is self.fav_tree:
+            tracks = self._fav_results if self._fav_results else self.fav_mgr.get_all()
+            return tracks[idx] if 0 <= idx < len(tracks) else None
+        if tree is self.rec_tree:
+            return self._feed_results[idx] if 0 <= idx < len(self._feed_results) else None
+        if tree is self.pl_track_tree:
+            pl = self._pl_selected_playlist()
+            if pl and 0 <= idx < len(pl["entries"]):
+                return self._pl_playable_track(pl["entries"][idx])
+            return None
+        if tree is getattr(self, "queue_tree", None):
+            return self.current_results[idx] if 0 <= idx < len(self.current_results) else None
+        return None
+
+    def _show_queue_context(self, event):
+        if self.layout_key != "nuclear":
+            return
+        self._ctx_last_track = self._ctx_track_for(self.queue_tree, event)
+        if self._ctx_last_track is not None:
+            row = self.queue_tree.identify_row(event.y)
+            self.queue_tree.selection_set(row)
+            self.queue_context.post(event.x_root, event.y_root)
 
     # ============================================================
     # ДИАГНОСТИКА СЕТИ (v1.3.26): «фичи не работают» -> видимая причина
@@ -5832,6 +6786,8 @@ class LRed:
         self.queue_tree.configure(yscrollcommand=q_sb.set)
         q_sb.pack(side=tk.RIGHT, fill=tk.Y)
         self.queue_tree.bind("<Double-1>", self._on_queue_double_click)
+        # v1.4.0: ПКМ по Очереди Nuclear — играть/радио/сохранить на диск
+        self.queue_tree.bind("<Button-3>", self._show_queue_context)
 
     def _nb_forget_all(self):
         """Официально снимает все страницы с notebook (pane-менеджер их отпускает) —
@@ -5966,7 +6922,8 @@ class LRed:
         транспорта ужимаются, чтобы ряд «кнопки + EQ + громкость» влезал
         в баннер по ширине. on=False — штатные отступы Default/Spotify."""
         for b in (self.prev_btn, self.rewind_btn, self.forward_btn, self.next_btn,
-                  self.repeat_btn, self.shuffle_btn, self.stop_btn, self.sleep_btn):
+                  self.repeat_btn, self.shuffle_btn, self.stop_btn, self.sleep_btn,
+                  self.speed_btn):
             b.configure(padx=4 if on else 8)
         self.play_btn.configure(padx=10 if on else 14)
 

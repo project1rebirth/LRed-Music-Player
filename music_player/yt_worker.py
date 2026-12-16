@@ -332,7 +332,80 @@ def cmd_download(params, emit=None):
             pass
         return {"status": "error", "err": f"файл слишком мал ({size} байт)"}
 
-    return {"status": "ok", "path": saved, "size": size}
+    # v1.4.0: главы (кликабельные метки на прогресс-баре) и описание —
+    # извлечены попутно, отдельного запроса к YouTube не нужно.
+    # info["chapters"] — список {start_time, end_time, title} от самого
+    # YouTube (авторские главы или автогенерация по таймкодам описания).
+    chapters = []
+    try:
+        for c in (info or {}).get("chapters") or []:
+            st = c.get("start_time")
+            if st is None:
+                continue
+            chapters.append({"start": float(st),
+                             "end": float(c["end_time"]) if c.get("end_time") is not None else None,
+                             "title": (c.get("title") or "").strip()[:80]})
+    except Exception:
+        chapters = []
+    description = ""
+    try:
+        description = (info.get("description") or "")[:40000]
+    except Exception:
+        pass
+
+    return {"status": "ok", "path": saved, "size": size,
+            "chapters": chapters, "description": description}
+
+
+# ============================================================
+# ГЛАВЫ ТРЕКА (v1.4.0) — только метаданные, без скачивания.
+# Для уже закэшированных YouTube-треков: лёгкий extract_info(download=False)
+# в фоновом потоке возвращает главы и описание (таймкоды из описания).
+# ============================================================
+def cmd_chapters(params, emit=None):
+    import yt_dlp
+
+    url = str(params.get("url") or "").strip()
+    if not url:
+        return {"status": "error", "err": "пустой url"}
+    opts = {
+        "nocheckcertificate": True,
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "noprogress": True,
+        "socket_timeout": 20,
+        "retries": 1,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as e:
+        return {"status": "error", "err": str(e)[:300]}
+
+    chapters = []
+    try:
+        for c in (info or {}).get("chapters") or []:
+            st = c.get("start_time")
+            if st is None:
+                continue
+            chapters.append({"start": float(st),
+                             "end": float(c["end_time"]) if c.get("end_time") is not None else None,
+                             "title": (c.get("title") or "").strip()[:80]})
+    except Exception:
+        chapters = []
+    duration = 0
+    try:
+        duration = float((info or {}).get("duration") or 0)
+    except Exception:
+        pass
+    description = ""
+    try:
+        description = (info.get("description") or "")[:40000]
+    except Exception:
+        pass
+    return {"status": "ok", "chapters": chapters, "description": description,
+            "duration": duration}
 
 
 # ============================================================
@@ -356,6 +429,8 @@ def run_params(params, emit=None):
         return cmd_playlist(params, emit)
     if cmd == "version":
         return cmd_version(params, emit)
+    if cmd == "chapters":
+        return cmd_chapters(params, emit)
     if cmd == "download":
         return cmd_download(params, emit)
     return {"status": "error", "err": f"неизвестная команда: {cmd}"}

@@ -32,7 +32,10 @@ for _pkg in ("yt_dlp", "imageio_ffmpeg"):
 # метода) — Analysis его не видит, в замороженной сборке обложки падали
 # в "No module named 'PIL._tkinter_finder'" и рисовалась заглушка (v1.3.35
 # и раньше на Windows тоже). ImageTk идёт в паре с ним.
-hiddenimports += ["PIL.ImageTk", "PIL._tkinter_finder"]
+# mutagen (v1.4.0): теги+обложки «Сохранить на диск» — импортируется
+# в exporter.py в try/except, подстраховка hiddenimports от потери части.
+hiddenimports += ["PIL.ImageTk", "PIL._tkinter_finder",
+                  "mutagen", "mutagen.id3", "mutagen.flac", "mutagen.oggvorbis"]
 
 # pynput (глобальные медиа-хоткеи): бэкенд выбирается importlib'ом в
 # pynput._util.backend() — '._win32' на Windows / '._xorg' на Linux, статический
@@ -104,7 +107,7 @@ if sys.platform == "darwin":
             "CFBundleName": "LRed",
             "CFBundleDisplayName": "LRed",
             "CFBundleIdentifier": "com.project1rebirth.lred",
-            "CFBundleShortVersionString": "1.3.37",
+            "CFBundleShortVersionString": "1.4.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": _min_mac,
         },

@@ -171,6 +171,24 @@ class AudiusAPI:
             log_error("Audius: ошибка получения треков артиста", e)
             return []
 
+    def get_related(self, track_id, limit=25):
+        """Похожие треки Audius (v1.4.0, «Радио по треку»): публичный
+        эндпоинт /v1/tracks/{id}/related — без ключей. Возвращает список
+        треков | [] (сеть молчит — радио собирается поиском по артисту)."""
+        if not track_id:
+            return []
+        try:
+            data = self._request(f"/v1/tracks/{track_id}/related",
+                                 {"limit": limit, "app_name": "LRed"})
+            if not data or not data.get("data"):
+                return []
+            tracks = [self._track_from_audius(t) for t in data["data"][:limit] if t]
+            log_info(f"Audius: related найдено {len(tracks)}")
+            return tracks
+        except Exception as e:
+            log_error("Audius: ошибка related", e)
+            return []
+
     def trending(self, genre=None, time_range="week", limit=20):
         """Тренды Audius /v1/tracks/trending — публичный API без ключа.
 

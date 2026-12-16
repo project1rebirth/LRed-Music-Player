@@ -3,6 +3,10 @@
 v1.3.9: кэш больше не удаляется после каждого трека (повтор избранного/повтор трека
 мгновенный, без повторной скачки), guard от ложного on_track_end при гонке
 «конец трека + ручное переключение», LRU-подрезка кэша после скачивания.
+v1.4.0: Скорость/Тон (Nightcore / Slowed+Reverb) через asetrate+aresample+atempo+aecho
+(пайплайн поверх EQ, живая подмена файла с сохранением позиции), масштабирование
+позиции в исходный таймлайн трека и prefetch_url — скачивание БЕЗ воспроизведения
+(предзагрузчик следующего трека, v1.4.0).
 """
 import os
 import re
@@ -113,6 +117,16 @@ class AudioPlayer:
         # Файл БЕЗ EQ (исходник кэша): живая смена EQ подменяет его за играющий
         # файл без перекачки из сети.
         self._current_original = None
+        # v1.4.0: Скорость/Тон (Nightcore / Slowed+Reverb).
+        # speed_rate — темп 0.75..1.5, pitch_semitones — сдвиг тона в полутонах
+        # (-6..+6), speed_reverb — лёгкое эхо aecho (вкус «slowed + reverb»).
+        # _speed_rate_active — темп ФАЙЛА, реально загруженного в микшер:
+        # get_position()/seek() считают в исходном таймлайне трека
+        # (текст песни и прогресс-бар не сходят с места при скорости != 1).
+        self.speed_rate = 1.0
+        self.pitch_semitones = 0.0
+        self.speed_reverb = False
+        self._speed_rate_active = 1.0
 
         self.cache_dir = os.path.join(os.path.dirname(__file__), "cache", "audio")
         os.makedirs(self.cache_dir, exist_ok=True)
@@ -151,14 +165,14 @@ class AudioPlayer:
     def _needs_limiter(self):
         return (self.eq_bass_gain > 0 or self.eq_mid_gain > 0 or self.eq_treble_gain > 0)
 
-    def _run_ffmpeg_af(self, input_path, output_path, af):
+    def _run_ffmpeg_af(self, input_path, output_path, af, timeout=90):
         cmd = [
             self._ffmpeg, "-y", "-i", input_path,
             "-af", af,
             "-vn", "-ar", "44100", "-ac", "2", "-b:a", "192k",
             output_path
         ]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
         return result
 
     def apply_eq(self, input_path):
@@ -205,6 +219,131 @@ class AudioPlayer:
             log_error(f"[EQ] Ошибка: {e}")
             self._safe_remove(output_path)
             return input_path
+
+    # ============================================================
+    # СКОРОСТЬ / ТОН (v1.4.0) — Nightcore / Slowed+Reverb
+    # ============================================================
+    def speed_enabled(self):
+        """Скорость/тон/эхо включены, если хоть один параметр не дефолтный."""
+        try:
+            rate = float(self.speed_rate or 1.0)
+        except Exception:
+            rate = 1.0
+        try:
+            pitch = float(self.pitch_semitones or 0.0)
+        except Exception:
+            pitch = 0.0
+        return abs(rate - 1.0) > 1e-4 or abs(pitch) > 1e-4 or bool(self.speed_reverb)
+
+    def _speed_sig(self):
+        """Суффикс имени файла-варианта: параметры в сигнатуре, как у EQ.
+        sp125 — темп 1.25, p+20 — тон +2 полутона, e — эхо."""
+        try:
+            rate = max(0.75, min(1.5, float(self.speed_rate or 1.0)))
+        except Exception:
+            rate = 1.0
+        try:
+            pitch = max(-6, min(6, float(self.pitch_semitones or 0.0)))
+        except Exception:
+            pitch = 0.0
+        sig = f"sp{int(round(rate * 100))}_p{'+' if pitch >= 0 else '-'}{abs(int(round(pitch * 10)))}"
+        if self.speed_reverb:
+            sig += "e"
+        return sig
+
+    def _probe_sample_rate(self, path):
+        """Реальный sample rate входа (asetrate считает от него). None — не узнали."""
+        try:
+            result = subprocess.run(
+                [self._ffmpeg, "-i", str(path)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20
+            )
+            m = re.search(r"(\d{3,6})\s*Hz",
+                          result.stderr.decode("utf-8", errors="replace"))
+            if m:
+                sr = int(m.group(1))
+                if 8000 <= sr <= 192000:
+                    return sr
+        except Exception:
+            pass
+        return None
+
+    def _speed_chain(self, input_path):
+        """Строка -af для скорости/тона.
+
+        Тон: asetrate=SR*pf (pf=2^(n/12)) играет быстрее в pf раз И выше на
+        n полутонов; aresample возвращает каноничные 44100 Гц. Темп: atempo
+        доводит общую скорость до speed_rate (rate/pf), не трогая тон.
+        Итог: темп = speed_rate, тон = pitch_semitones; длительность файла =
+        исходная / speed_rate при любом тоне. Проверено на ffmpeg 7.x:
+        6.03с -> 4.83с (1.25x +2st), 6.01с при pitch+12 (длина не меняется)."""
+        try:
+            rate = max(0.75, min(1.5, float(self.speed_rate or 1.0)))
+        except Exception:
+            rate = 1.0
+        try:
+            pitch = max(-6.0, min(6.0, float(self.pitch_semitones or 0.0)))
+        except Exception:
+            pitch = 0.0
+        pf = 2.0 ** (pitch / 12.0)
+        parts = []
+        if abs(pf - 1.0) > 1e-4:
+            sr = self._probe_sample_rate(input_path) or 44100
+            parts.append(f"asetrate={int(round(sr * pf))}")
+            parts.append("aresample=44100")
+        ratio = rate / pf
+        if abs(ratio - 1.0) > 1e-4:
+            ratio = max(0.5, min(2.0, ratio))  # лимит atempo старых сборок
+            parts.append(f"atempo={ratio:.6f}")
+        if self.speed_reverb:
+            parts.append("aecho=0.8:0.88:60:0.4")
+        return ",".join(parts)
+
+    def apply_speed(self, input_path):
+        """Обрабатывает файл цепочкой скорости/тона (кэш по сигнатуре).
+        Возвращает путь к обработанному файлу или input_path при ошибке.
+        Кладётся ПОВЕРХ результата EQ (EQ-выход — каноничный mp3 44100).
+        Имя сохраняет суффикс родителя (_eq*) — при смене EQ не подхватится
+        устаревший speed-файл, построенный от другого пресета EQ."""
+        if not self.speed_enabled() or not input_path or not os.path.exists(input_path):
+            return input_path
+
+        stem = os.path.splitext(input_path)[0].split("_sp")[0]
+        output_path = f"{stem}_{self._speed_sig()}.mp3"
+
+        if os.path.exists(output_path) and os.path.getsize(output_path) > MIN_SIZE:
+            log_info(f"[SPEED] Кэш: {os.path.basename(output_path)}")
+            return output_path
+
+        try:
+            af = self._speed_chain(input_path)
+            if not af:
+                return input_path
+            log_info(f"[SPEED] Применяем: rate={self.speed_rate}, pitch={self.pitch_semitones:+.1f}st, "
+                     f"echo={'on' if self.speed_reverb else 'off'}")
+            result = self._run_ffmpeg_af(input_path, output_path, af, timeout=300)
+            if result.returncode != 0:
+                err = result.stderr.decode("utf-8", errors="replace")[:200]
+                log_error(f"[SPEED] ffmpeg ошибка: {err}")
+                self._safe_remove(output_path)
+                return input_path
+            if os.path.exists(output_path) and os.path.getsize(output_path) > MIN_SIZE:
+                log_info(f"[SPEED] Готово: {os.path.basename(output_path)}")
+                return output_path
+            self._safe_remove(output_path)
+            return input_path
+        except Exception as e:
+            log_error(f"[SPEED] Ошибка: {e}")
+            self._safe_remove(output_path)
+            return input_path
+
+    def _speed_active_for(self, applied):
+        """Активный темп микшера: применённый speed_rate или 1.0."""
+        try:
+            rate = max(0.75, min(1.5, float(self.speed_rate or 1.0)))
+        except Exception:
+            rate = 1.0
+        return rate if applied and self.speed_enabled() else 1.0
 
     # ============================================================
     # ЗАГРУЗКА / КОНВЕРТАЦИЯ
@@ -413,8 +552,19 @@ class AudioPlayer:
                 eq_file = self.apply_eq(file_path)
                 if eq_file and eq_file != file_path:
                     file_to_play = eq_file
+            # v1.4.0: скорость/тон поверх EQ. Длительность меряем ДО обработки
+            # (обработанный файл короче в speed_rate раз) — таймлайн остаётся
+            # исходным, прогресс/текст песни не съезжают.
+            self.duration = self._get_duration(file_to_play, self.current_track)
+            speed_applied = False
+            if self.speed_enabled():
+                sp_file = self.apply_speed(file_to_play)
+                speed_applied = (sp_file != file_to_play)
+                if speed_applied:
+                    file_to_play = sp_file
 
             self._current_file = file_to_play
+            self._speed_rate_active = self._speed_active_for(speed_applied)
             self._protect_current()
             log_info(f"[PLAY] Локальный файл: {file_to_play} ({os.path.getsize(file_to_play)/1024/1024:.2f} MB)")
             print(f"[AUDIO] Воспроизведение: {os.path.basename(file_to_play)} ({os.path.getsize(file_to_play)/1024/1024:.2f} MB)")
@@ -427,7 +577,6 @@ class AudioPlayer:
             self.is_paused = False
             self.position = 0
             self._seek_offset = 0.0
-            self.duration = self._get_duration(file_to_play, self.current_track)
 
             self._start_progress()
             log_info(f"[PLAY] ▶ {self.current_track.get('artist','')} - {self.current_track.get('title','')}")
@@ -621,6 +770,16 @@ class AudioPlayer:
                 if eq_file and eq_file != file_path:
                     file_path = eq_file
                     self._current_file = file_path
+            # v1.4.0: скорость/тон поверх EQ (длительность — исходного таймлайна)
+            self.duration = self._get_duration(file_path, self.current_track)
+            speed_applied = False
+            if self.speed_enabled():
+                sp_file = self.apply_speed(file_path)
+                speed_applied = (sp_file != file_path)
+                if speed_applied:
+                    file_path = sp_file
+                    self._current_file = file_path
+            self._speed_rate_active = self._speed_active_for(speed_applied)
             self._protect_current()
 
             log_info(f"[PLAY] Загружаем: {file_path}")
@@ -632,7 +791,6 @@ class AudioPlayer:
             self.is_paused = False
             self.position = 0
             self._seek_offset = 0.0
-            self.duration = self._get_duration(file_path, self.current_track)
 
             self._start_progress()
             log_info(f"[PLAY] ▶ {self.current_track.get('artist','')} - {self.current_track.get('title','')}")
@@ -644,6 +802,139 @@ class AudioPlayer:
             self.is_playing = False
             if file_path and os.path.exists(file_path):
                 self._safe_remove(file_path)
+            return False
+
+    # ============================================================
+    # ПРЕДЗАГРУЗКА (v1.4.0): скачать в кэш БЕЗ воспроизведения
+    # ============================================================
+    def prefetch_url(self, url, track_info=None, cancel_check=None, progress_callback=None):
+        """Скачивает трек в кэш, НЕ трогая микшер (умный предзагрузчик следующего
+        трека за N секунд до конца текущего). Файл кладётся атомарно (.pfpart ->
+        os.replace), поэтому играющий/скачивающий параллельно процесс не видит
+        мусор. Возвращает путь файла | CANCELLED | False."""
+        if not url:
+            return False
+        track_info = track_info or {}
+        source = track_info.get("source", "unknown")
+        tid = str(track_info.get("id", "no_id"))
+
+        if source == "bandcamp":
+            headers = BANDCAMP_HEADERS
+        elif source == "soundcloud":
+            headers = SOUNDCLOUD_HEADERS
+        elif source == "ccmixter":
+            headers = CCMIXTER_HEADERS
+        else:
+            headers = BROWSER_HEADERS
+
+        file_path = os.path.join(self.cache_dir, f"{source}_{tid}.mp3")
+        try:
+            if os.path.exists(file_path) and os.path.getsize(file_path) >= MIN_SIZE:
+                return file_path
+
+            part_path = file_path + ".pfpart"
+
+            # SoundCloud HLS-only треки: сегменты собирает _download_hls
+            # (своя атомарная сборка через .part) — pfpart не нужен.
+            if ".m3u8" in url.lower():
+                res = self._download_hls(url, file_path, headers, cancel_check, progress_callback)
+                return res if res is not True else file_path
+
+            real_url = url
+            resp = self._session.get(url, headers=headers, timeout=120, stream=True)
+            try:
+                if resp.status_code not in (200, 206):
+                    log_error(f"[PREFETCH] HTTP {resp.status_code}: {url[:80]}")
+                    resp.close()
+                    return False
+                content_type = resp.headers.get("Content-Type", "").lower()
+                # JSON-редирект (тот же контракт, что в play_url)
+                if "json" in content_type:
+                    try:
+                        real_url = resp.json().get("url")
+                    except Exception:
+                        real_url = None
+                    resp.close()
+                    if not real_url:
+                        log_error("[PREFETCH] В JSON нет поля 'url'")
+                        return False
+                    resp = self._session.get(real_url, headers=headers, timeout=120, stream=True)
+                    if resp.status_code not in (200, 206):
+                        log_error(f"[PREFETCH] Второй запрос HTTP {resp.status_code}")
+                        resp.close()
+                        return False
+                    content_type = resp.headers.get("Content-Type", "").lower()
+                if any(bad in content_type for bad in ["text/html", "text/plain", "text/javascript"]):
+                    log_error(f"[PREFETCH] Сервер отдал {content_type} вместо аудио")
+                    resp.close()
+                    return False
+                content_length = resp.headers.get("Content-Length")
+                if content_length and int(content_length) < MIN_SIZE:
+                    log_error(f"[PREFETCH] Content-Length={content_length} — блокировка")
+                    resp.close()
+                    return False
+
+                downloaded = 0
+                with open(part_path, "wb") as f:
+                    for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
+                        if cancel_check is not None:
+                            try:
+                                if cancel_check():
+                                    resp.close()
+                                    log_info("[PREFETCH] Отменено (сменился трек)")
+                                    self._safe_remove(part_path)
+                                    return CANCELLED
+                            except Exception:
+                                pass
+                        if chunk:
+                            f.write(chunk)
+                            downloaded += len(chunk)
+                            if progress_callback:
+                                try:
+                                    progress_callback(downloaded)
+                                except Exception:
+                                    pass
+            finally:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+
+            if not os.path.exists(part_path):
+                return False
+            size = os.path.getsize(part_path)
+            if size < MIN_SIZE:
+                log_error(f"[PREFETCH] Файл слишком мал ({size} байт)")
+                self._safe_remove(part_path)
+                return False
+            with open(part_path, "rb") as f:
+                header = f.read(12)
+            if sniff_audio_format(header) is None:
+                log_error(f"[PREFETCH] Не аудио. Header: {header[:12]!r}")
+                self._safe_remove(part_path)
+                return False
+
+            # Атомарная публикация: если финальный файл появился параллельно
+            # (пользователь кликнул трек и качает play_url) — не перетираем,
+            # наша копия больше не нужна.
+            if os.path.exists(file_path) and os.path.getsize(file_path) >= MIN_SIZE:
+                self._safe_remove(part_path)
+                return file_path
+            try:
+                os.replace(part_path, file_path)
+            except OSError:
+                # Windows: файл открыт mixer.music (играет параллельно) — ок
+                self._safe_remove(part_path)
+                return file_path if os.path.exists(file_path) else False
+            log_info(f"[PREFETCH] Готово: {os.path.basename(file_path)} ({size/1024/1024:.2f} MB)")
+            try:
+                cleanup_cache()
+            except Exception:
+                pass
+            return file_path
+        except Exception as e:
+            log_error("[PREFETCH] Ошибка", e)
+            self._safe_remove(file_path + ".pfpart")
             return False
 
     def _safe_remove(self, path):
@@ -837,7 +1128,7 @@ class AudioPlayer:
             if self.is_playing and not self.is_paused:
                 if mixer.music.get_busy():
                     self._was_busy = True
-                    self.position = mixer.music.get_pos() / 1000.0 + self._seek_offset
+                    self.position = mixer.music.get_pos() / 1000.0 * getattr(self, "_speed_rate_active", 1.0) + self._seek_offset
                 else:
                     # Музыка не играет, но флаг is_playing ещё стоит и это не пауза —
                     # трек завершился сам. _was_busy отсекает паузу до старта и паузу.
@@ -901,10 +1192,13 @@ class AudioPlayer:
             if not self.is_playing:
                 return
             new_pos = max(0.0, float(pos_sec))
-            mixer.music.set_pos(new_pos)
-            self._seek_offset = new_pos - (mixer.music.get_pos() / 1000.0)
+            # v1.4.0: seek() получает позицию в ИСХОДНОМ таймлайне трека;
+            # SDL стримит обработанный файл (короче в _speed_rate_active раз).
+            rate = getattr(self, "_speed_rate_active", 1.0)
+            mixer.music.set_pos(new_pos / rate)
+            self._seek_offset = new_pos - (mixer.music.get_pos() / 1000.0) * rate
             self.position = new_pos
-            log_info(f"[PLAY] Перемотка на {new_pos:.1f} сек (offset={self._seek_offset:.2f})")
+            log_info(f"[PLAY] Перемотка на {new_pos:.1f} сек (offset={self._seek_offset:.2f}, rate={rate})")
         except Exception as e:
             log_error("Seek", e)
 
@@ -920,38 +1214,51 @@ class AudioPlayer:
         if self.is_playing and not self.is_paused:
             try:
                 if mixer.music.get_busy():
-                    return max(0.0, mixer.music.get_pos() / 1000.0 + self._seek_offset)
+                    # v1.4.0: позиция микшера — в таймлайне обработанного файла;
+                    # масштабируем в исходный таймлайн трека (текст песни/прогресс).
+                    # getattr: поле появилось в v1.4.0 — старые экземпляры/стабы
+                    # без него означают rate 1.0
+                    rate = getattr(self, "_speed_rate_active", 1.0)
+                    return max(0.0, mixer.music.get_pos() / 1000.0 * rate + self._seek_offset)
             except Exception:
                 pass
         return self.position
 
-    def swap_eq_file(self, new_file):
-        """Подмена файла на лету (смена EQ во время игры) С СОХРАНЕНИЕМ ПОЗИЦИИ.
+    def swap_file(self, new_file, rate=None):
+        """Подмена файла на лету (смена EQ или скорости во время игры)
+        С СОХРАНЕНИЕМ ПОЗИЦИИ в исходном таймлайне.
 
-        Раньше изменение EQ перезапускало трек с 0:00 — музыка обрывалась.
-        Теперь: позиция читается точно, load+play(start=pos) продолжают с той
-        же секунды, пауза сохраняется. Декодер SDL при play(start=) сам
-        ставит стрим на нужный фрейм, get_pos() обнуляется — offset
-        компенсирует, как после seek()."""
+        rate=None — темп играющего файла не меняется (живая смена EQ);
+        число — новый темп микшера (смена скорости/тона): старт в
+        обработанном таймлайне pos/rate, offset компенсирует разницу.
+        Декодер SDL при play(start=) сам ставит стрим на нужный фрейм,
+        get_pos() обнуляется — offset работает как после seek()."""
         if not new_file or not os.path.exists(new_file):
             return False
         pos = self.get_position()
         was_paused = self.is_paused
+        if rate is None:
+            rate = self._speed_rate_active
         try:
             mixer.music.stop()
             mixer.music.unload()
             mixer.music.load(new_file)
-            mixer.music.play(start=pos)
+            mixer.music.play(start=max(0.0, pos / max(0.01, rate)))
+            self._speed_rate_active = max(0.01, rate)
             self._seek_offset = pos
             self.position = pos
             if was_paused:
                 mixer.music.pause()
             self._current_file = new_file
-            log_info(f"[EQ] Подмена файла на лету с {pos:.1f} сек (пауза={was_paused})")
+            log_info(f"[SPEED/EQ] Подмена файла на лету с {pos:.1f} сек (rate={self._speed_rate_active}, пауза={was_paused})")
             return True
         except Exception as e:
-            log_error("EQ swap", e)
+            log_error("Swap file", e)
             return False
+
+    def swap_eq_file(self, new_file):
+        """Совместимая обёртка: подмена EQ-варианта с сохранением позиции."""
+        return self.swap_file(new_file, rate=None)
 
     def get_progress(self):
         # живая позиция (v1.3.19): перемотка ±10 с и прогресс-бар больше не

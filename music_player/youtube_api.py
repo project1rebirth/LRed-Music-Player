@@ -69,6 +69,94 @@ DOWNLOAD_TIMEOUT_S = 600    # на одну попытку скачивания 
 WORKER_ENV_KEY = "PYTHONIOENCODING"
 WORKER_ENV_VALUE = "utf-8"
 
+# ============================================================
+# ГЛАВЫ ТРЕКА (v1.4.0) — парсинг таймкодов из описания
+# ============================================================
+# «00:00 Intro», «1:23:45 - Track», «[12:34] Song», «01:02:03 | Artist — Title»
+_CHAPTER_LINE = None  # компилируется лениво (re импортирован ниже по факту)
+import re as _re
+_CHAPTER_LINE = _re.compile(
+    r"^\s*(?:\[|\()?\s*((?:\d{1,2}:)?\d{1,2}:\d{2})\s*(?:\]|\))?"
+    r"\s*[-–—:•·|)\].+]*\s*(.*?)\s*$")
+
+
+def _hms_to_sec(ts):
+    """'1:23' / '01:02:03' -> секунды; None — мусор."""
+    try:
+        parts = [int(p) for p in ts.split(":")]
+        if len(parts) == 2:
+            m, s = parts
+            return m * 60 + s
+        if len(parts) == 3:
+            h, m, s = parts
+            return h * 3600 + m * 60 + s
+    except Exception:
+        pass
+    return None
+
+
+def parse_chapters_from_description(description, duration=0):
+    """Таймкоды из описания YouTube-микса/альбома -> список глав
+    [{"start": сек, "title": str}] | [].
+
+    Честные фильтры против ложных срабатываний (ссылки в описании,
+    случайные «1:23» в тексте): минимум 3 валидных метки, неубывающие
+    моменты, метка за концом трека отбрасывается, пунктир без названия
+    получает «Глава N»."""
+    desc = description or ""
+    if not desc:
+        return []
+    pts = []
+    for line in desc.splitlines():
+        m = _CHAPTER_LINE.match(line.strip())
+        if not m:
+            continue
+        sec = _hms_to_sec(m.group(1))
+        title = (m.group(2) or "").strip()
+        if sec is None:
+            continue
+        if title.lower().startswith("http") or len(title) > 80:
+            title = ""
+        pts.append((sec, title))
+    if len(pts) < 3:
+        return []
+    # сортировка + дедуп одинаковых моментов (первая метка wins)
+    pts.sort(key=lambda p: p[0])
+    chapters = []
+    last = -1
+    n = 0
+    for sec, title in pts:
+        if sec <= last:
+            continue
+        if duration and sec > duration + 5:
+            break
+        last = sec
+        n += 1
+        chapters.append({"start": float(sec), "title": title or f"#{n}"})
+    if len(chapters) < 2:
+        return []
+    return chapters
+
+
+def normalize_chapters(api_chapters=None, description=None, duration=0):
+    """Единая нормализация глав (v1.4.0): приоритет — авторские главы
+    yt-dlp (info["chapters"]), фолбэк — таймкоды из описания.
+    Возвращает список [{"start", "title"}] | []."""
+    out = []
+    for c in api_chapters or []:
+        try:
+            st = float(c.get("start"))
+            title = (c.get("title") or "").strip()
+            if duration and st > duration + 5:
+                continue
+            out.append({"start": st, "title": title[:80]})
+        except Exception:
+            continue
+    if len(out) >= 2:
+        return out
+    return parse_chapters_from_description(description, duration)
+
+
 
 def worker_env():
     """Окружение для дочернего процесса воркера: текущий env + UTF-8 stdin/out.
@@ -358,11 +446,49 @@ class YouTubeAPI:
         log_info(f"YT: плейлист «{name}» -> {len(tracks)} треков")
         return name, tracks
 
+    def fetch_chapters(self, url):
+        """Главы/описание трека БЕЗ скачивания (v1.4.0): лёгкий
+        extract_info(download=False) в воркере. Возвращает dict
+        {"chapters": [...], "description": str} | None.
+        Зовётся из фонового потока (запрос к YouTube 1-3 с)."""
+        params = {"cmd": "chapters", "url": url}
+        result, _ = self._run_worker(params, timeout=60)
+        if result is None:
+            result = self._run_inprocess(params)
+        if not result or result.get("status") != "ok":
+            err = (result or {}).get("err", "нет ответа воркера")
+            log_error(f"YT: главы не получены: {err[:120]}")
+            return None
+        return {"chapters": result.get("chapters") or [],
+                "description": result.get("description") or ""}
+
+    def get_radio(self, video_id, limit=25):
+        """«Радио» YouTube из одного трека (v1.4.0): ассоциированный микс
+        RD<id> (кнопка «Начать радио» на YouTube), flat-извлечение без
+        скачивания. Возвращает список треков | []. Зовётся из фонового потока."""
+        vid = str(video_id or "").strip()
+        if not vid:
+            return []
+        radio_url = f"https://www.youtube.com/watch?v={vid}&list=RD{vid}"
+        log_info(f"YT: радио по треку {vid} (limit={limit})...")
+        params = {"cmd": "playlist", "url": radio_url, "limit": limit}
+        result, _ = self._run_worker(params, timeout=120)
+        if result is None:
+            result = self._run_inprocess(params)
+        if not result or result.get("status") != "ok":
+            err = (result or {}).get("err", "нет ответа воркера")
+            log_error(f"YT: радио не получено: {err[:120]}")
+            return []
+        tracks = result.get("tracks", [])
+        log_info(f"YT: радио отдало {len(tracks)} треков")
+        return tracks
+
     # ============================================================
     # Скачивание
     # ============================================================
     def download_track(self, url, output_path, progress_callback=None,
-                       cancel_check=None, allow_explicit=False, cookies=None):
+                       cancel_check=None, allow_explicit=False, cookies=None,
+                       chapters_out=None):
         """
         Скачивает аудио с YouTube и конвертирует в MP3 через встроенный ffmpeg.
         Возвращает: путь к файлу | "AGE_RESTRICTED" (18+ запрещён в настройках)
@@ -371,6 +497,8 @@ class YouTubeAPI:
 
         progress_callback(downloaded_bytes, total_bytes|0) — для статус-бара.
         cancel_check() -> True — мгновенная отмена (пользователь выбрал другой трек).
+        chapters_out: если dict — в него пишутся "chapters"/"description",
+        извлечённые попутно с скачиванием (v1.4.0: главы на прогресс-баре).
         """
         log_info(f"YT: скачивание {url[:60]}...")
         print(f"\n[YT] === НАЧАЛО СКАЧИВАНИЯ YOUTUBE ===")
@@ -441,6 +569,13 @@ class YouTubeAPI:
 
             if status == "ok":
                 saved_file = result.get("path")
+                # v1.4.0: главы/описание из той же выгрузки — без лишнего запроса
+                if isinstance(chapters_out, dict):
+                    try:
+                        chapters_out["chapters"] = result.get("chapters") or []
+                        chapters_out["description"] = result.get("description") or ""
+                    except Exception:
+                        pass
                 break  # успех — выходим из цепочки
 
             # status == "error": ретрай другим клиентом на «знакомых» ошибках

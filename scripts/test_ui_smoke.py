@@ -236,11 +236,23 @@ root.update()
 
 # --- Контекстные меню и их пункты ---
 check("меню избранного создано", hasattr(mp, "fav_context"))
-# v1.3.29: добавлен пункт «Копировать: исполнитель — трек» — 5 пунктов в меню поиска/избранного
-check("меню поиска: 5 пунктов (профиль артиста + копировать)", mp.search_context.index("end") == 4,
+# v1.3.29: «Копировать» — 5 пунктов; v1.4.0: + «Радио по треку» и «Сохранить
+# на диск» — 7 пунктов в меню поиска/избранного
+check("меню поиска: 7 пунктов (артист, копировать, радио, экспорт)", mp.search_context.index("end") == 6,
       str(mp.search_context.index("end")))
-check("меню избранного: 5 пунктов", mp.fav_context.index("end") == 4,
+check("меню избранного: 7 пунктов", mp.fav_context.index("end") == 6,
       str(mp.fav_context.index("end")))
+# v1.4.0: пункт радио запускает именно сборку очереди, экспорт — диалог диска
+radio_cmd = None
+for i in range(mp.search_context.index("end") + 1):
+    try:
+        entry = mp.search_context.entrycget(i, "label")
+        if "Радио" in entry:
+            radio_cmd = mp.search_context.entrycget(i, "command")
+            break
+    except Exception:
+        break
+check("меню поиска: пункт «Радио по треку» есть и привязан", radio_cmd is not None)
 
 # --- Смена языка обновляет карточку и меню ---
 mp._set_lang("en")

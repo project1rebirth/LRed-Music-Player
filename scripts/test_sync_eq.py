@@ -47,6 +47,8 @@ def make_player():
     pl._current_file = None
     pl._current_original = None
     pl._ffmpeg = "ffmpeg"
+    # v1.4.0: темп файла в микшере (1.0 — без обработки скорости)
+    pl._speed_rate_active = 1.0
     pl.eq_enabled = True
     pl.eq_preset = "custom"
     pl.eq_bass_gain = 10.0
@@ -280,7 +282,8 @@ def fake_app(config):
         root=types.SimpleNamespace(after_cancel=lambda i: None, after=lambda ms, fn=None: None),
     )
     for name in ("_eq_values", "_eq_key", "refresh_eq_combo", "_save_eq_config",
-                 "_restore_eq_config", "_on_eq_preset", "_on_eq_param", "_eq_apply_now"):
+                 "_restore_eq_config", "_on_eq_preset", "_on_eq_param", "_eq_apply_now",
+                 "_speed_apply_now", "_variants_apply_now"):
         setattr(app, name, types.MethodType(getattr(M.LRed, name), app))
     app.eq_preset_combo = types.SimpleNamespace(configure=lambda **kw: None)
     return app

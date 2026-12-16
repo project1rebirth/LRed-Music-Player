@@ -184,7 +184,7 @@ check("artist line: без жанра — без хвоста", aline2 == "Daft 
 check("src_badges(): 8 источников", len(m.src_badges()) == 8)
 check("src_badges(): цвета из ТЕКУЩЕЙ палитры",
       m.src_badges()["bandcamp"][1] == m.COLORS["accent_bc"])
-check("VERSION актуальна", m.VERSION.startswith("1.3."), m.VERSION)
+check("VERSION актуальна", m.VERSION.startswith("1.4."), m.VERSION)
 
 ds = m.LRed._track_duration_str(dummy, {"duration": 300000, "duration_str": ""})
 check("duration: ms -> 5:00", ds == "5:00", ds)

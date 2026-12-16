@@ -147,7 +147,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -1128,6 +1128,10 @@ class LRed:
         self.cover_photo = None
         self._update_job = None
         self._search_after_id = None
+        # Поколение поиска (v1.4.1): устаревший поток не встраивает ответ в
+        # список — иначе при гонке «Enter vs дебаунс печати» дублировался
+        # весь список (_play_seq на поиск не реагирует, он только про плеер)
+        self._search_seq = 0
         self.tray_icon = None
         self._fav_results = []
         self.playlist_context = "search"  # "search" | "favorites"
@@ -4136,6 +4140,20 @@ class LRed:
             self._search_cache.pop(oldest, None)
 
     def do_search(self):
+        # v1.4.1: прямой вызов (Enter / кнопка / F5) глушит висящий дебаунс
+        # печати. Иначе через 600 мс рядом со «взрослым» поиском стартует
+        # второй по ТОМУ же запросу: оба потока по очереди встраивали
+        # результаты в список — каждая песня появлялась дважды.
+        if self._search_after_id:
+            try:
+                self.root.after_cancel(self._search_after_id)
+            except Exception:
+                pass
+            self._search_after_id = None
+        # Новое поколение поиска: любой ещё летящий поток предыдущего поиска
+        # становится устаревшим и не встроит свой ответ в список. Инкремент ДО
+        # кэш-пути — даже мгновенный кэш-ответ отменяет старый поток.
+        self._search_seq += 1
         q = self.search_var.get().strip()
         placeholder = self.t("search_placeholder")
         if not q or q == placeholder:
@@ -4171,7 +4189,11 @@ class LRed:
             try:
                 api = api_map.get(src)
                 res = api.search(q, limit=limit) if api else []
-                if seq != self._play_seq:
+                # v1.4.1: устаревший поиск НЕ встраивает ответ. Пока качался
+                # этот, пользователь уже запустил новый (Enter, смена запроса
+                # или источника) — старый ответ проигрывает новому, а не
+                # дописывается ниже него дублирующим блоком.
+                if seq != self._search_seq or seq_p != self._play_seq:
                     return
                 # Пустая выдача НЕ кэшируется: транзиентный сбой источника
                 # не должен держать источник «пустым» все 5 минут TTL
@@ -4181,10 +4203,33 @@ class LRed:
             except Exception as e:
                 log_error(f"Search {src} error", e)
                 self._ui(lambda s=src: self.status_label.configure(text=self.t("error_search", s)))
-        seq = self._play_seq
+        seq = self._search_seq
+        seq_p = self._play_seq
         threading.Thread(target=thread, daemon=True).start()
 
     def _show_results(self, results, src):
+        # v1.4.1: дедуп выдачи. Источники возвращают один и тот же трек
+        # дважды (SoundCloud/YouTube регулярно так делают на запросах-
+        # именах артистов). Ключ — (source, id); у записи без id —
+        # нормализованные «исполнитель + название». Первое вхождение
+        # выигрывает, порядок сохраняется: нумерация строк и теги остаются
+        # согласованными с current_results (двойной клик -> play_track).
+        seen = set()
+        uniq = []
+        for t in results or []:
+            if not isinstance(t, dict):
+                continue
+            if t.get("id"):
+                k = (t.get("source"), str(t.get("id")))
+            else:
+                k = (t.get("source"),
+                     str(t.get("artist", "")).strip().lower(),
+                     str(t.get("title", "")).strip().lower())
+            if k in seen:
+                continue
+            seen.add(k)
+            uniq.append(t)
+        results = uniq
         self.current_results = results
         self.current_track_idx = -1  # новая выдача — старая позиция очереди недействительна
         # v1.3.30-фикс: любой новый поиск = новый проход shuffle. TTL-кэш

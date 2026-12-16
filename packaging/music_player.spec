@@ -107,7 +107,7 @@ if sys.platform == "darwin":
             "CFBundleName": "LRed",
             "CFBundleDisplayName": "LRed",
             "CFBundleIdentifier": "com.project1rebirth.lred",
-            "CFBundleShortVersionString": "1.4.0",
+            "CFBundleShortVersionString": "1.4.1",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": _min_mac,
         },

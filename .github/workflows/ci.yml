@@ -42,6 +42,7 @@ jobs:
             test_player_logic.py \
             test_qol.py \
             test_search_dupes.py \
+            test_sound_window.py \
             test_hotkeys_e2e.py \
             test_layouts.py \
             test_sources_units.py \

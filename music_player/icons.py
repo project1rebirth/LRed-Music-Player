@@ -149,3 +149,317 @@ def load_font(root, size=14, emoji=True):
 def get_icon(name, mode="emoji"):
     """Возвращает unicode-символ иконки по имени (совместимость)."""
     return build_icons(mode).get(name, "")
+
+
+# ============================================================
+# ВЕКТОРНЫЕ ИКОНКИ (v1.4.2)
+# Рисуются PIL'ом на 24-сетке с суперсэмплингом 4x и сжатием LANCZOS:
+# чёткие, одинакового стиля и толщины, монохром — цвет берётся из палитры
+# темы на лету. Ничего не зависят от шрифтов системы: «квадратик-тофу»
+# (□) на Windows-скриншоте v1.4.1 больше невозможен физически.
+# ============================================================
+import math as _math
+
+try:
+    from PIL import Image as _Img, ImageDraw as _IDraw, ImageTk as _ITk
+    _PIL_OK = True
+except Exception:  # PIL всегда в requirements, но пусть падение будет мягким
+    _PIL_OK = False
+
+_VEC_CACHE = {}
+_VEC_S = 96      # холст 96x96 = 24-сетка * 4 (суперсэмплинг)
+_VEC_K = 4.0     # масштаб сетки -> холст
+
+
+def _ln(d, pts, w=2.0, col=None):
+    d.line([(x * _VEC_K, y * _VEC_K) for x, y in pts],
+           fill=col, width=max(1, round(w * _VEC_K)), joint="curve")
+
+
+def _dot(d, x, y, r, col):
+    d.ellipse([(x - r) * _VEC_K, (y - r) * _VEC_K, (x + r) * _VEC_K, (y + r) * _VEC_K], fill=col)
+
+
+def _ring(d, x, y, r, w, col):
+    d.ellipse([(x - r) * _VEC_K, (y - r) * _VEC_K, (x + r) * _VEC_K, (y + r) * _VEC_K],
+              outline=col, width=max(1, round(w * _VEC_K)))
+
+
+def _arc(d, x, y, r, a0, a1, w, col):
+    d.arc([(x - r) * _VEC_K, (y - r) * _VEC_K, (x + r) * _VEC_K, (y + r) * _VEC_K],
+          start=a0, end=a1, fill=col, width=max(1, round(w * _VEC_K)))
+
+
+def _poly(d, pts, col):
+    d.polygon([(x * _VEC_K, y * _VEC_K) for x, y in pts], fill=col)
+
+
+def _rrect(d, x0, y0, x1, y1, r, col):
+    d.rounded_rectangle([x0 * _VEC_K, y0 * _VEC_K, x1 * _VEC_K, y1 * _VEC_K],
+                        radius=r * _VEC_K, fill=col)
+
+
+def _rect(d, x0, y0, x1, y1, r, w, col):
+    d.rounded_rectangle([x0 * _VEC_K, y0 * _VEC_K, x1 * _VEC_K, y1 * _VEC_K],
+                        radius=r * _VEC_K, outline=col, width=max(1, round(w * _VEC_K)))
+
+
+def _gear(d, col):
+    _ring(d, 12, 12, 4.6, 2.0, col)
+    _dot(d, 12, 12, 1.5, col)
+    for i in range(8):
+        a = _math.radians(i * 45)
+        x0, y0 = 12 + 6.6 * _math.cos(a), 12 + 6.6 * _math.sin(a)
+        x1, y1 = 12 + 9.3 * _math.cos(a), 12 + 9.3 * _math.sin(a)
+        _ln(d, [(x0, y0), (x1, y1)], 2.2, col)
+
+
+def _vec_settings(d, col):
+    _gear(d, col)
+
+
+def _vec_play(d, col):
+    _poly(d, [(8.2, 5.2), (19.2, 12), (8.2, 18.8)], col)
+
+
+def _vec_pause(d, col):
+    _rrect(d, 6.4, 5.6, 10.0, 18.4, 1.2, col)
+    _rrect(d, 14.0, 5.6, 17.6, 18.4, 1.2, col)
+
+
+def _vec_stop(d, col):
+    _rrect(d, 6.8, 6.8, 17.2, 17.2, 1.6, col)
+
+
+def _vec_prev(d, col):
+    _ln(d, [(7, 6.2), (7, 17.8)], 2.2, col)
+    _poly(d, [(18, 6.4), (18, 17.6), (9.4, 12)], col)
+
+
+def _vec_next(d, col):
+    _ln(d, [(17, 6.2), (17, 17.8)], 2.2, col)
+    _poly(d, [(6, 6.4), (6, 17.6), (14.6, 12)], col)
+
+
+def _vec_rewind(d, col):
+    _poly(d, [(11.4, 6.2), (11.4, 17.8), (4.2, 12)], col)
+    _poly(d, [(20.6, 6.2), (20.6, 17.8), (13.4, 12)], col)
+
+
+def _vec_forward(d, col):
+    _poly(d, [(12.6, 6.2), (12.6, 17.8), (19.8, 12)], col)
+    _poly(d, [(3.4, 6.2), (3.4, 17.8), (10.6, 12)], col)
+
+
+def _vec_search(d, col):
+    _ring(d, 10.3, 10.3, 6.1, 2.1, col)
+    _ln(d, [(15.1, 15.1), (19.9, 19.9)], 2.6, col)
+
+
+def _vec_theme(d, col):
+    _arc(d, 12, 12, 8, -35, 268, 2.1, col)
+    _dot(d, 9.6, 10.0, 1.35, col)
+    _dot(d, 13.6, 9.2, 1.35, col)
+    _dot(d, 9.9, 14.0, 1.35, col)
+
+
+def _vec_lyrics(d, col):
+    _ln(d, [(4.4, 7), (14.6, 7)], 2.0, col)
+    _ln(d, [(4.4, 11), (12.6, 11)], 2.0, col)
+    _ln(d, [(4.4, 15), (10.4, 15)], 2.0, col)
+    _dot(d, 16.7, 16.4, 1.9, col)
+    _ln(d, [(18.6, 8.6), (18.6, 16.4)], 1.8, col)
+    _ln(d, [(18.6, 8.6), (21.2, 10.1)], 1.8, col)
+
+
+def _vec_layout(d, col):
+    _rect(d, 4.2, 4.2, 10.8, 10.8, 1.4, 1.8, col)
+    _rect(d, 13.2, 4.2, 19.8, 10.8, 1.4, 1.8, col)
+    _rect(d, 4.2, 13.2, 10.8, 19.8, 1.4, 1.8, col)
+    _rect(d, 13.2, 13.2, 19.8, 19.8, 1.4, 1.8, col)
+
+
+def _vec_rec_refresh(d, col):
+    _arc(d, 12, 12, 7.4, -42, 180, 2.2, col)
+    _poly(d, [(16.6, 4.4), (20.8, 7.4), (16.4, 9.8)], col)
+
+
+def _vec_repeat(d, col):
+    _arc(d, 12, 8.8, 5.0, 180, 360, 2.2, col)
+    _arc(d, 12, 15.2, 5.0, 0, 180, 2.2, col)
+    _poly(d, [(15.2, 3.0), (19.2, 5.2), (15.4, 7.4)], col)
+    _poly(d, [(8.8, 16.6), (4.8, 18.8), (8.6, 21.0)], col)
+
+
+def _vec_shuffle(d, col):
+    _ln(d, [(4.4, 7.4), (8.6, 7.4)], 2.1, col)
+    _ln(d, [(8.6, 7.4), (15.2, 16.6)], 2.1, col)
+    _ln(d, [(15.2, 16.6), (19.4, 16.6)], 2.1, col)
+    _ln(d, [(4.4, 16.6), (8.6, 16.6)], 2.1, col)
+    _ln(d, [(8.6, 16.6), (15.2, 7.4)], 2.1, col)
+    _ln(d, [(15.2, 7.4), (19.4, 7.4)], 2.1, col)
+    _poly(d, [(18.6, 14.8), (21.6, 16.6), (18.6, 18.4)], col)
+    _poly(d, [(18.6, 5.6), (21.6, 7.4), (18.6, 9.2)], col)
+
+
+def _vec_sleep(d, col):
+    # полумесяц: залитый круг + выколотый смещённый
+    _dot(d, 12.6, 12, 7.8, col)
+    _dot(d, 9.4, 9.2, 6.2, (0, 0, 0, 0))
+
+
+def _vec_eq(d, col):
+    _ln(d, [(6, 4.4), (6, 19.6)], 2.2, col)
+    _ln(d, [(12, 4.4), (12, 19.6)], 2.2, col)
+    _ln(d, [(18, 4.4), (18, 19.6)], 2.2, col)
+    _dot(d, 6, 15.6, 2.6, col)
+    _dot(d, 12, 8.0, 2.6, col)
+    _dot(d, 18, 12.6, 2.6, col)
+
+
+def _vec_volume(d, col):
+    _poly(d, [(4.4, 9.8), (8.0, 9.8), (12.6, 5.8), (12.6, 18.2), (8.0, 14.2), (4.4, 14.2)], col)
+    _arc(d, 13.6, 12, 3.4, -55, 55, 2.0, col)
+    _arc(d, 13.6, 12, 6.4, -55, 55, 2.0, col)
+
+
+def _vec_fav_play_all(d, col):
+    _ring(d, 12, 12, 8.6, 2.0, col)
+    _poly(d, [(10.0, 8.4), (16.6, 12), (10.0, 15.6)], col)
+
+
+def _vec_fav_del(d, col):
+    _ln(d, [(5.4, 7.0), (18.6, 7.0)], 2.2, col)
+    _ln(d, [(10.0, 4.6), (14.0, 4.6)], 1.8, col)
+    _rect(d, 8.0, 7.0, 16.0, 19.4, 1.5, 2.0, col)
+    _ln(d, [(10.8, 10.0), (10.8, 16.2)], 1.6, col)
+    _ln(d, [(13.2, 10.0), (13.2, 16.2)], 1.6, col)
+
+
+def _vec_fav_clear(d, col):
+    _ring(d, 12, 12, 8.4, 2.0, col)
+    _ln(d, [(9.0, 9.0), (15.0, 15.0)], 2.2, col)
+    _ln(d, [(15.0, 9.0), (9.0, 15.0)], 2.2, col)
+
+
+def _vec_pl_import(d, col):
+    _ln(d, [(5.0, 13.6), (5.0, 19.0), (19.0, 19.0), (19.0, 13.6)], 2.1, col)
+    _ln(d, [(12, 4.4), (12, 13.0)], 2.1, col)
+    _poly(d, [(8.6, 9.6), (12, 13.4), (15.4, 9.6)], col)
+
+
+def _vec_pl_export(d, col):
+    _ln(d, [(5.0, 13.6), (5.0, 19.0), (19.0, 19.0), (19.0, 13.6)], 2.1, col)
+    _ln(d, [(12, 13.2), (12, 4.8)], 2.1, col)
+    _poly(d, [(8.6, 8.2), (12, 4.4), (15.4, 8.2)], col)
+
+
+def _vec_pl_match(d, col):
+    _ring(d, 12, 12, 8.4, 2.0, col)
+    _ring(d, 12, 12, 4.6, 1.8, col)
+    _dot(d, 12, 12, 1.7, col)
+
+
+def _vec_radio(d, col):
+    _dot(d, 12, 12.8, 2.1, col)
+    _arc(d, 12, 12.8, 4.9, 205, 335, 2.0, col)
+    _arc(d, 12, 12.8, 8.3, 205, 335, 2.0, col)
+
+
+def _vec_save_disk(d, col):
+    _rect(d, 4.8, 4.8, 19.2, 19.2, 2.0, 2.0, col)
+    _rect(d, 9.0, 4.8, 15.4, 10.4, 1.0, 1.7, col)
+    _rect(d, 8.0, 13.2, 16.2, 19.2, 1.0, 1.7, col)
+
+
+def _vec_home(d, col):
+    _ln(d, [(3.8, 12), (12, 4.6), (20.2, 12)], 2.2, col)
+    _ln(d, [(6.4, 10.4), (6.4, 19.0), (17.6, 19.0), (17.6, 10.4)], 2.0, col)
+
+
+def _vec_library(d, col):
+    _rect(d, 4.8, 5.6, 8.0, 18.4, 1.0, 1.8, col)
+    _rect(d, 9.2, 5.6, 12.4, 18.4, 1.0, 1.8, col)
+    _ln(d, [(15.0, 5.4), (17.4, 18.6)], 1.9, col)
+    _ln(d, [(18.4, 5.4), (20.8, 18.6)], 1.9, col)
+
+
+def _vec_playlist(d, col):
+    _ln(d, [(4.4, 7), (13.0, 7)], 2.0, col)
+    _ln(d, [(4.4, 11), (13.0, 11)], 2.0, col)
+    _ln(d, [(4.4, 15), (10.0, 15)], 2.0, col)
+    _dot(d, 16.6, 16.2, 1.9, col)
+    _ln(d, [(18.5, 8.8), (18.5, 16.2)], 1.8, col)
+    _ln(d, [(18.5, 8.8), (21.0, 10.2)], 1.8, col)
+
+
+def _vec_queue(d, col):
+    _dot(d, 5.6, 7, 1.3, col)
+    _dot(d, 5.6, 12, 1.3, col)
+    _dot(d, 5.6, 17, 1.3, col)
+    _ln(d, [(9.0, 7), (19.0, 7)], 2.0, col)
+    _ln(d, [(9.0, 12), (19.0, 12)], 2.0, col)
+    _ln(d, [(9.0, 17), (19.0, 17)], 2.0, col)
+
+
+def _vec_speed(d, col):
+    _arc(d, 12, 13.6, 8.0, 180, 360, 2.1, col)
+    _ln(d, [(12, 13.6), (16.8, 8.8)], 2.2, col)
+    _dot(d, 12, 13.6, 1.8, col)
+
+
+def _vec_heart(d, col):
+    _dot(d, 8.6, 9.6, 3.5, col)
+    _dot(d, 15.4, 9.6, 3.5, col)
+    _poly(d, [(5.6, 11.4), (18.4, 11.4), (12, 19.4)], col)
+
+
+def _vec_star(d, col):
+    _poly(d, [(12, 4.2), (13.9, 10.1), (19.8, 12), (13.9, 13.9), (12, 19.8),
+              (10.1, 13.9), (4.2, 12), (10.1, 10.1)], col)
+
+
+def _vec_clock(d, col):
+    _ring(d, 12, 12, 7.8, 2.0, col)
+    _ln(d, [(12, 7.4), (12, 12.2)], 2.0, col)
+    _ln(d, [(12, 12.2), (16.0, 14.4)], 2.0, col)
+
+
+_VEC_DRAW = {
+    "settings": _vec_settings, "play": _vec_play, "pause": _vec_pause,
+    "stop": _vec_stop, "prev": _vec_prev, "next": _vec_next,
+    "rewind": _vec_rewind, "forward": _vec_forward, "search": _vec_search,
+    "theme": _vec_theme, "lyrics": _vec_lyrics, "layout": _vec_layout,
+    "rec_refresh": _vec_rec_refresh, "repeat": _vec_repeat,
+    "shuffle": _vec_shuffle, "sleep": _vec_sleep, "eq": _vec_eq,
+    "volume": _vec_volume, "fav_play_all": _vec_fav_play_all,
+    "fav_del": _vec_fav_del, "fav_clear": _vec_fav_clear,
+    "pl_import": _vec_pl_import, "pl_export": _vec_pl_export,
+    "pl_match": _vec_pl_match, "radio": _vec_radio,
+    "save_disk": _vec_save_disk, "home": _vec_home,
+    "library": _vec_library, "playlist": _vec_playlist,
+    "speed": _vec_speed, "heart": _vec_heart, "star": _vec_star,
+    "clock": _vec_clock,
+}
+
+
+def vector_photo(root, name, px=16, color="#FFFFFF"):
+    """tk.PhotoImage векторной иконки: 24-сетка -> 96px (4x) -> LANCZOS -> px.
+    Кэш по (интерпретатор, имя, размер, цвет): смена темы просто просит
+    другой цвет; ключ привязан к root — пересоздание Tk (тесты) не подсовывает
+    картинки мёртвого интерпретатора («pyimage1 does not exist»)."""
+    key = (id(root), name, int(px), str(color))
+    img = _VEC_CACHE.get(key)
+    if img is not None:
+        return img
+    if not _PIL_OK:
+        return None
+    im = _Img.new("RGBA", (_VEC_S, _VEC_S), (0, 0, 0, 0))
+    d = _IDraw.Draw(im)
+    fn = _VEC_DRAW.get(name)
+    if fn:
+        fn(d, color)
+    im = im.resize((int(px), int(px)), _Img.LANCZOS)
+    img = _ITk.PhotoImage(im, master=root)
+    _VEC_CACHE[key] = img
+    return img

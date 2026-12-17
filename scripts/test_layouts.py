@@ -148,7 +148,10 @@ root.update()
 # ============ 2. DEFAULT ============
 print("=== 2. Вид Default ===")
 check("старт: вид default", mp.layout_key == "default" and mp._layout_var.get() == "default")
-check("default: EQ показан", mp.eq_frame.winfo_ismapped())
+# v1.4.2: EQ вынесен из транспорта в отдельное окно «Звук» — везде одинаково
+check("default: EQ в отдельном окне «Звук», не в транспорте",
+      mp._sound_win is not None and not hasattr(mp, "eq_frame")
+      and mp.sound_btn.winfo_ismapped())
 check("default: био показано", mp.meta_bio_label.winfo_ismapped())
 check("default: обложка показана", mp.cover_label.winfo_ismapped())
 check("default: геометрия 960x820", root.geometry().startswith("960x820"), root.geometry())
@@ -173,10 +176,11 @@ check("default: транспорт слева — распорки ряда не
 check("default: транспорт прижат влево",
       mp.prev_btn.winfo_rootx() - mp.btn_row.winfo_rootx() <= 8)
 check("default: громкость штатная (90)", mp.volume_scale.cget("length") == 90)
-check("default: EQ слайдеры штатные (60)",
-      mp.eq_bass_scale.cget("length") == 60 and mp.eq_mid_scale.cget("length") == 60)
-check("default: кнопки транспорта штатные (padx 8/14)",
-      str(mp.prev_btn.cget("padx")) == "8" and str(mp.play_btn.cget("padx")) == "14")
+check("default: EQ слайдеры в окне «Звук» (160)",
+      mp.eq_bass_scale.cget("length") == 160 and mp.eq_mid_scale.cget("length") == 160)
+check("default: кнопки транспорта штатные (width = иконка+12, play +22)",
+      int(mp.prev_btn.cget("width")) == mp.prev_btn._vec_size + 12
+      and int(mp.play_btn.cget("width")) == mp.play_btn._vec_size + 22)
 
 # ============ 3. SPOTIFY ============
 print("=== 3. Вид Spotify ===")
@@ -203,7 +207,7 @@ check("spotify: карточка и пульт в player-баре",
       str(mp.sp_bar.pack_slaves()))
 check("spotify: notebook снят с экрана вместе со страницами",
       mp.notebook not in mp.sp_content.pack_slaves())
-check("spotify: EQ спрятан", not mp.eq_frame.winfo_ismapped())
+check("spotify: inline-EQ не существует (окно «Звук»)", not hasattr(mp, "eq_frame"))
 check("spotify: био спрятано", not mp.meta_bio_label.winfo_ismapped())
 check("spotify: обложка на месте", mp.cover_label.winfo_ismapped())
 # v1.3.33: пульт в player-баре — транспорт по центру, громкость длиннее.
@@ -255,12 +259,14 @@ check("nuclear: баннер на экране", mp.nu_top.winfo_ismapped())
 check("nuclear: карточка и пульт в баннере",
       set(mp.nu_top.pack_slaves()) == {mp.meta_panel, mp.ctrl}, str(mp.nu_top.pack_slaves()))
 check("nuclear: панель Очереди на экране", mp.nu_queue.winfo_ismapped())
-check("nuclear: EQ показан (у Nuclear есть эквалайзер)", mp.eq_frame.winfo_ismapped())
-# v1.3.33: пульт в баннере — EQ и кнопки компактные, ряд не переполняется
-check("nuclear: EQ компактный (45/40)",
-      mp.eq_bass_scale.cget("length") == 45 and mp.eq_bass_w_scale.cget("length") == 40)
-check("nuclear: кнопки пульта плотные (padx 4/10)",
-      str(mp.prev_btn.cget("padx")) == "4" and str(mp.play_btn.cget("padx")) == "10")
+check("nuclear: EQ в отдельном окне «Звук», транспорт чист",
+      not hasattr(mp, "eq_frame") and mp.sound_btn.winfo_ismapped())
+# v1.4.2: прежние компактные длины 45/40 не нужны — EQ всегда в своём окне
+check("nuclear: EQ слайдеры в окне «Звук» (160)",
+      mp.eq_bass_scale.cget("length") == 160 and mp.eq_bass_w_scale.cget("length") == 110)
+check("nuclear: кнопки пульта плотные (width = иконка+8, play +10)",
+      int(mp.prev_btn.cget("width")) == mp.prev_btn._vec_size + 8
+      and int(mp.play_btn.cget("width")) == mp.play_btn._vec_size + 10)
 check("nuclear: громкость штатная (90)", mp.volume_scale.cget("length") == 90)
 # v1.3.34-фикс CI: вместо шрифтозависимой «ряд влезает в баннер» —
 # шрифтонезависимый инвариант: компактный ряд (слайдеры 45/40, padx 4/10)
@@ -363,8 +369,9 @@ check("⚙ Отмена: конфиг не переписан", PERSIST.get("ui"
 mp._apply_interface("default", save=False)
 root.update()
 check("пульт: возврат в Default — распорки ряда сняты, плотность штатная",
-      not mp._btn_spacer_l.winfo_ismapped() and str(mp.prev_btn.cget("padx")) == "8"
-      and mp.eq_bass_scale.cget("length") == 60
+      not mp._btn_spacer_l.winfo_ismapped()
+      and int(mp.prev_btn.cget("width")) == mp.prev_btn._vec_size + 12
+      and mp.eq_bass_scale.cget("length") == 160
       and mp.volume_scale.cget("length") == 90)
 
 # ============ 6. КНОПКА 🖼 И МЕНЮ ============
@@ -379,7 +386,8 @@ root.update()
 check("_apply_icon_mode не теряет пункты навигации",
       all(str(b.cget("text")) != "" for b in mp.sp_nav.values())
       and all(str(b.cget("text")) != "" for b in mp.nu_nav.values()))
-check("_apply_icon_mode не теряет кнопку вида", str(mp.layout_btn.cget("text")) != "")
+check("_apply_icon_mode не теряет кнопку вида (векторная иконка на месте)",
+      str(mp.layout_btn.cget("image")) != "" and str(mp.layout_btn.cget("text")) == "")
 
 
 class _MenuProbe:

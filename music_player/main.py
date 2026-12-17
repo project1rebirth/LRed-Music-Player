@@ -131,7 +131,7 @@ from playlist_import import (from_url as pl_from_url, from_file as pl_from_file,
 from artist_profile import ArtistProfiles, REASON_NO_ID
 from recommendations import RecommendationsFeed, MAX_SEEDS
 from lyrics import LyricsFetcher, LyricsPanel
-from icons import load_font, build_icons, ui_family
+from icons import load_font, build_icons, ui_family, vector_photo
 # COLORS — ЖИВОЙ словарь текущей темы, единственный экземпляр лежит в themes.py
 # (импорт объекта, а не копия: apply_theme() мутирует его, и все видят новую палитру).
 from themes import (THEMES, THEME_ORDER, apply_theme, is_valid_theme, next_theme,
@@ -147,7 +147,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -475,6 +475,14 @@ I18N = {
         "speed_error": "Ошибка скорости",
         "tooltip_speed": "Скорость и тон — Nightcore / Slowed+Reverb",
         "speed_active": "Скорость {} / тон {}",  # подпись активных значений
+        # ===== ОКНО «ЗВУК» (v1.4.2): EQ + скорость/тон в одном месте =====
+        "sound_title": "Эквалайзер и скорость",
+        "eq_section": "Эквалайзер",
+        "eq_mid_row": "Середина",
+        "eq_treble_row": "Верха",
+        "eq_freq_lbl": "Частота",
+        "eq_width_lbl": "Ширина",
+        "tooltip_sound": "Эквалайзер и скорость/тон — Nightcore / Slowed+Reverb",
         # ===== РАДИО ПО ТРЕКУ (v1.4.0) =====
         "radio_by_track": "Радио по треку",
         "radio_searching": "Радио: ищем похожие...",
@@ -746,6 +754,14 @@ I18N = {
         "speed_error": "Speed error",
         "tooltip_speed": "Speed & pitch — Nightcore / Slowed+Reverb",
         "speed_active": "Speed {} / pitch {}",
+        # ===== SOUND WINDOW (v1.4.2): EQ + speed/pitch in one place =====
+        "sound_title": "EQ & Speed",
+        "eq_section": "Equalizer",
+        "eq_mid_row": "Mid",
+        "eq_treble_row": "Treble",
+        "eq_freq_lbl": "Freq",
+        "eq_width_lbl": "Width",
+        "tooltip_sound": "Equalizer and speed/pitch — Nightcore / Slowed+Reverb",
         # ===== RADIO BY TRACK (v1.4.0) =====
         "radio_by_track": "Radio by this track",
         "radio_searching": "Radio: finding similar tracks...",
@@ -877,7 +893,7 @@ INTERFACES = {
     "default": {
         "name_key": "iface_default",
         "geometry": "960x820", "minsize": (820, 660), "tabs": True,
-        "card_cover": True, "card_details": True, "card_bio": True, "eq": True,
+        "card_cover": True, "card_details": True, "card_bio": True, "eq": False,
     },
     "spotify": {
         "name_key": "iface_spotify",
@@ -887,7 +903,7 @@ INTERFACES = {
     "nuclear": {
         "name_key": "iface_nuclear",
         "geometry": "1180x780", "minsize": (980, 640), "tabs": False,
-        "card_cover": True, "card_details": True, "card_bio": False, "eq": True,
+        "card_cover": True, "card_details": True, "card_bio": False, "eq": False,
     },
 }
 
@@ -1185,6 +1201,17 @@ class LRed:
         self._search_cache = {}
         # Реестр виджетов открытого окна настроек (для живого предпросмотра темы)
         self._dialog_themed = []
+        # Векторные PIL-иконки (v1.4.2): реестры кнопок/меток-иконок и вкладок.
+        # Никаких юникод-глифов на кнопках: «□-тофу» на системах без нужного
+        # шрифта физически невозможен, стиль и толщина у всех иконок единые.
+        self._vec_btns = []
+        self._vec_labels = []
+        self._vec_headings = []
+        self._tab_imgs = {}
+        self._tab_icons = {"search": "search", "fav": "heart", "rec": "star", "pl": "playlist"}
+        self._sound_win = None
+        self._speed_win = None
+        self._theme_ui_hooks.append(self._refresh_vector_icons)
         self._cover_is_real = False
         self._badge_state = ("", True)
 
@@ -1612,26 +1639,26 @@ class LRed:
         lang_bar = self._reg(tk.Frame(self.root, bg=COLORS["bg"], padx=12, pady=4), bg="bg")
         lang_bar.pack(fill=tk.X)
 
-        self.settings_btn = self._make_fa_btn(lang_bar, FA["settings"], self._open_settings,
-                                              font=self.fa_font_small, padx=6)
+        self.settings_btn = self._make_fa_btn(lang_bar, "", self._open_settings,
+                                              icon="settings", isize=15, padx=7, pady=4)
         self.settings_btn.pack(side=tk.LEFT)
         self._add_tooltip(self.settings_btn, "tooltip_settings")
 
         # Быстрая смена темы — 🎨 открывает галерею карточек с предпросмотром (Ctrl+T — по кругу)
-        self.theme_btn = self._make_fa_btn(lang_bar, FA["theme"], self._open_theme_picker,
-                                           font=self.fa_font_small, padx=6)
+        self.theme_btn = self._make_fa_btn(lang_bar, "", self._open_theme_picker,
+                                           icon="theme", isize=15, padx=7, pady=4)
         self.theme_btn.pack(side=tk.LEFT, padx=(6, 0))
         self._add_tooltip(self.theme_btn, "tooltip_theme")
 
         # Текст песни — 🎤 открывает панель с синхронизированными строками (Ctrl+L)
-        self.lyrics_btn = self._make_fa_btn(lang_bar, FA["lyrics"], self._toggle_lyrics,
-                                            font=self.fa_font_small, padx=6)
+        self.lyrics_btn = self._make_fa_btn(lang_bar, "", self._toggle_lyrics,
+                                            icon="lyrics", isize=15, padx=7, pady=4)
         self.lyrics_btn.pack(side=tk.LEFT, padx=(6, 0))
         self._add_tooltip(self.lyrics_btn, "tooltip_lyrics")
 
         # Режим интерфейса — 🖼 меню выбора (классический/компактный/мини-плеер, v1.3.31)
-        self.layout_btn = self._make_fa_btn(lang_bar, FA["layout"], self._open_layout_menu,
-                                            font=self.fa_font_small, padx=6)
+        self.layout_btn = self._make_fa_btn(lang_bar, "", self._open_layout_menu,
+                                            icon="layout", isize=15, padx=7, pady=4)
         self.layout_btn.pack(side=tk.LEFT, padx=(6, 0))
         self._add_tooltip(self.layout_btn, "tooltip_layout")
 
@@ -1658,7 +1685,7 @@ class LRed:
         # Spotify/Nuclear notebook не показывается, а активная страница кладётся
         # в контент-слот напрямую — заголовки вкладок скрыты целиком.
         search_tab = self._reg(tk.Frame(self.root, bg=COLORS["bg"]), bg="bg")
-        self.notebook.add(search_tab, text=self.t("search_tab"))
+        self.notebook.add(search_tab, **self._tab_add_kw("search"))
 
         top = self._reg(tk.Frame(search_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
         top.pack(fill=tk.X)
@@ -1710,7 +1737,7 @@ class LRed:
         self.search_entry.bind("<FocusIn>", lambda e: self._on_search_focus(True))
         self.search_entry.bind("<FocusOut>", lambda e: self._on_search_focus(False))
 
-        self.search_btn = self._make_fa_btn(top, FA["search"], self.do_search, font=self.fa_font)
+        self.search_btn = self._make_fa_btn(top, "", self.do_search, icon="search", isize=16, padx=7, pady=4)
         self.search_btn.pack(side=tk.LEFT, padx=(8, 0))
 
         list_frame = self._reg(tk.Frame(search_tab, bg=COLORS["bg_secondary"]), bg="bg_secondary")
@@ -1722,9 +1749,12 @@ class LRed:
         self.tree.heading("#", text=self.t("col_num"), anchor=tk.W)
         self.tree.heading("artist", text=self.t("col_artist"), anchor=tk.W)
         self.tree.heading("title", text=self.t("col_title"), anchor=tk.W)
-        self.tree.heading("duration", text=self.t("col_dur"), anchor=tk.CENTER)
-        self.tree.heading("src", text=self.t("col_src"), anchor=tk.CENTER)
-        self.tree.heading("fav", text=self.t("col_fav"), anchor=tk.CENTER)
+        self.tree.heading("duration", anchor=tk.CENTER)
+        self.tree.heading("src", anchor=tk.CENTER)
+        self.tree.heading("fav", anchor=tk.CENTER)
+        self._vec_heading(self.tree, "duration", "clock")
+        self._vec_heading(self.tree, "src", "radio")
+        self._vec_heading(self.tree, "fav", "heart")
         self.tree.column("#", width=35, minwidth=35, anchor=tk.W)
         self.tree.column("artist", width=170, minwidth=120, anchor=tk.W)
         self.tree.column("title", width=350, minwidth=200, anchor=tk.W)
@@ -1751,23 +1781,23 @@ class LRed:
 
         # ===== FAVORITES TAB =====
         fav_tab = self._reg(tk.Frame(self.root, bg=COLORS["bg"]), bg="bg")
-        self.notebook.add(fav_tab, text=self.t("fav_tab"))
+        self.notebook.add(fav_tab, **self._tab_add_kw("fav"))
 
         fav_top = self._reg(tk.Frame(fav_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
         fav_top.pack(fill=tk.X)
 
-        self.play_all_fav_btn = self._make_fa_btn(fav_top, FA["fav_play_all"], self.play_all_favorites,
-                                                   font=self.fa_font_big, padx=10)
+        self.play_all_fav_btn = self._make_fa_btn(fav_top, "", self.play_all_favorites,
+                                                  icon="fav_play_all", isize=17, padx=8, pady=4)
         self.play_all_fav_btn.pack(side=tk.LEFT, padx=(0, 6))
         self._add_tooltip(self.play_all_fav_btn, "tooltip_play_all")
 
-        self.del_fav_btn = self._make_fa_btn(fav_top, FA["fav_del"], self.remove_selected_favorite,
-                                              font=self.fa_font_big, padx=10)
+        self.del_fav_btn = self._make_fa_btn(fav_top, "", self.remove_selected_favorite,
+                                             icon="fav_del", isize=17, padx=8, pady=4)
         self.del_fav_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.del_fav_btn, "tooltip_del")
 
-        self.clear_fav_btn = self._make_fa_btn(fav_top, FA["fav_clear"], self.clear_favorites,
-                                                font=self.fa_font_big, padx=10)
+        self.clear_fav_btn = self._make_fa_btn(fav_top, "", self.clear_favorites,
+                                               icon="fav_clear", isize=17, padx=8, pady=4)
         self.clear_fav_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.clear_fav_btn, "tooltip_clear")
 
@@ -1784,8 +1814,10 @@ class LRed:
         self.fav_tree.heading("#", text=self.t("col_num"), anchor=tk.W)
         self.fav_tree.heading("artist", text=self.t("col_artist"), anchor=tk.W)
         self.fav_tree.heading("title", text=self.t("col_title"), anchor=tk.W)
-        self.fav_tree.heading("duration", text=self.t("col_dur"), anchor=tk.CENTER)
-        self.fav_tree.heading("src", text=self.t("col_src"), anchor=tk.CENTER)
+        self.fav_tree.heading("duration", anchor=tk.CENTER)
+        self.fav_tree.heading("src", anchor=tk.CENTER)
+        self._vec_heading(self.fav_tree, "duration", "clock")
+        self._vec_heading(self.fav_tree, "src", "radio")
         self.fav_tree.column("#", width=35, minwidth=35, anchor=tk.W)
         self.fav_tree.column("artist", width=200, minwidth=120, anchor=tk.W)
         self.fav_tree.column("title", width=400, minwidth=200, anchor=tk.W)
@@ -1808,14 +1840,14 @@ class LRed:
 
         # ===== РЕКОМЕНДАЦИИ (v1.3.21): лента песен — персональное + тренды =====
         rec_tab = self._reg(tk.Frame(self.root, bg=COLORS["bg"]), bg="bg")
-        self.notebook.add(rec_tab, text=self.t("rec_tab"))
+        self.notebook.add(rec_tab, **self._tab_add_kw("rec"))
 
         rec_top = self._reg(tk.Frame(rec_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
         rec_top.pack(fill=tk.X)
 
-        self.rec_refresh_btn = self._make_fa_btn(rec_top, FA["rec_refresh"],
+        self.rec_refresh_btn = self._make_fa_btn(rec_top, "",
                                                  self._refresh_feed_manual,
-                                                 font=self.fa_font_big, padx=10)
+                                                 icon="rec_refresh", isize=17, padx=8, pady=4)
         self.rec_refresh_btn.pack(side=tk.LEFT, padx=(0, 10))
         self._add_tooltip(self.rec_refresh_btn, "tooltip_rec_refresh")
 
@@ -1857,8 +1889,10 @@ class LRed:
         self.rec_tree.heading("#", text=self.t("col_num"), anchor=tk.W)
         self.rec_tree.heading("artist", text=self.t("col_artist"), anchor=tk.W)
         self.rec_tree.heading("title", text=self.t("col_title"), anchor=tk.W)
-        self.rec_tree.heading("duration", text=self.t("col_dur"), anchor=tk.CENTER)
-        self.rec_tree.heading("src", text=self.t("col_src"), anchor=tk.CENTER)
+        self.rec_tree.heading("duration", anchor=tk.CENTER)
+        self.rec_tree.heading("src", anchor=tk.CENTER)
+        self._vec_heading(self.rec_tree, "duration", "clock")
+        self._vec_heading(self.rec_tree, "src", "radio")
         self.rec_tree.heading("reason", text=self.t("rec_col_reason"), anchor=tk.W)
         self.rec_tree.column("#", width=35, minwidth=35, anchor=tk.W)
         self.rec_tree.column("artist", width=170, minwidth=100, anchor=tk.W)
@@ -1886,28 +1920,28 @@ class LRed:
 
         # ===== ПЛЕЙЛИСТЫ (v1.3.28): импорт из сервисов/файлов/текста =====
         pl_tab = self._reg(tk.Frame(self.root, bg=COLORS["bg"]), bg="bg")
-        self.notebook.add(pl_tab, text=self.t("pl_tab"))
+        self.notebook.add(pl_tab, **self._tab_add_kw("pl"))
 
         pl_top = self._reg(tk.Frame(pl_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
         pl_top.pack(fill=tk.X)
 
-        self.pl_import_btn = self._make_fa_btn(pl_top, FA["pl_import"], self._open_pl_import_dialog,
-                                               font=self.fa_font_big, padx=10)
+        self.pl_import_btn = self._make_fa_btn(pl_top, "", self._open_pl_import_dialog,
+                                               icon="pl_import", isize=17, padx=8, pady=4)
         self.pl_import_btn.pack(side=tk.LEFT, padx=(0, 6))
         self._add_tooltip(self.pl_import_btn, "tooltip_pl_import")
 
-        self.pl_play_btn = self._make_fa_btn(pl_top, FA["fav_play_all"], self.play_selected_playlist,
-                                             font=self.fa_font_big, padx=10)
+        self.pl_play_btn = self._make_fa_btn(pl_top, "", self.play_selected_playlist,
+                                             icon="fav_play_all", isize=17, padx=8, pady=4)
         self.pl_play_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.pl_play_btn, "tooltip_pl_play")
 
-        self.pl_match_btn = self._make_fa_btn(pl_top, FA["pl_match"], self._pl_toggle_match,
-                                              font=self.fa_font_big, padx=10)
+        self.pl_match_btn = self._make_fa_btn(pl_top, "", self._pl_toggle_match,
+                                              icon="pl_match", isize=17, padx=8, pady=4)
         self.pl_match_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.pl_match_btn, "tooltip_pl_match")
 
-        self.pl_del_btn = self._make_fa_btn(pl_top, FA["fav_del"], self._pl_delete_selected,
-                                            font=self.fa_font_big, padx=10)
+        self.pl_del_btn = self._make_fa_btn(pl_top, "", self._pl_delete_selected,
+                                            icon="fav_del", isize=17, padx=8, pady=4)
         self.pl_del_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.pl_del_btn, "tooltip_pl_delete")
 
@@ -1950,7 +1984,8 @@ class LRed:
         self.pl_track_tree.heading("#", text=self.t("col_num"), anchor=tk.W)
         self.pl_track_tree.heading("artist", text=self.t("col_artist"), anchor=tk.W)
         self.pl_track_tree.heading("title", text=self.t("col_title"), anchor=tk.W)
-        self.pl_track_tree.heading("duration", text=self.t("col_dur"), anchor=tk.CENTER)
+        self.pl_track_tree.heading("duration", anchor=tk.CENTER)
+        self._vec_heading(self.pl_track_tree, "duration", "clock")
         self.pl_track_tree.heading("status", text=self.t("col_src"), anchor=tk.CENTER)
         self.pl_track_tree.column("#", width=35, minwidth=35, anchor=tk.W)
         self.pl_track_tree.column("artist", width=190, minwidth=110, anchor=tk.W)
@@ -2078,57 +2113,58 @@ class LRed:
         self._spacer_bot = self._reg(tk.Frame(right, bg=COLORS["bg"]), bg="bg")
         self._spacer_bot.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        self.prev_btn = self._make_fa_btn(btn_row, FA["prev"], self.play_prev, font=self.fa_font_big)
+        self.prev_btn = self._make_fa_btn(btn_row, "", self.play_prev, icon="prev", isize=19, padx=6, pady=6)
         self.prev_btn.pack(side=tk.LEFT, padx=(0, 4))
-        self.rewind_btn = self._make_fa_btn(btn_row, FA["rewind"], self.seek_back, font=self.fa_font_big)
+        self.rewind_btn = self._make_fa_btn(btn_row, "", self.seek_back, icon="rewind", isize=19, padx=6, pady=6)
         self.rewind_btn.pack(side=tk.LEFT, padx=4)
-        self.play_btn = self._make_fa_btn(btn_row, FA["play"], self.toggle_play, font=self.fa_font_big, padx=14,
-                                          accent=True)
+        self.play_btn = self._make_fa_btn(btn_row, "", self.toggle_play, icon="play", isize=22, padx=11,
+                                          pady=6, accent=True)
         self.play_btn.pack(side=tk.LEFT, padx=6)
-        self.forward_btn = self._make_fa_btn(btn_row, FA["forward"], self.seek_forward, font=self.fa_font_big)
+        self.forward_btn = self._make_fa_btn(btn_row, "", self.seek_forward, icon="forward", isize=19, padx=6, pady=6)
         self.forward_btn.pack(side=tk.LEFT, padx=4)
-        self.next_btn = self._make_fa_btn(btn_row, FA["next"], self.play_next, font=self.fa_font_big)
+        self.next_btn = self._make_fa_btn(btn_row, "", self.play_next, icon="next", isize=19, padx=6, pady=6)
         self.next_btn.pack(side=tk.LEFT, padx=4)
         # 🔁 повтор текущего трека (v1.3.23): переключатель, активное состояние
         # подсвечено акцентом темы, перекраска на лету через _theme_ui_hooks
-        self.repeat_btn = self._make_fa_btn(btn_row, FA["repeat"], self._toggle_repeat, font=self.fa_font_big)
+        self.repeat_btn = self._make_fa_btn(btn_row, "", self._toggle_repeat, icon="repeat", isize=19, padx=6, pady=6)
         self.repeat_btn.pack(side=tk.LEFT, padx=4)
         self._add_tooltip(self.repeat_btn, "repeat_one")
         self._theme_ui_hooks.append(self._apply_repeat_btn)
         self._apply_repeat_btn()
         # 🔀 перемешивание очереди (v1.3.29): подсветка активного состояния
         # — по образцу 🔁 (хук перекрашивает кнопку при смене темы)
-        self.shuffle_btn = self._make_fa_btn(btn_row, FA["shuffle"], self._toggle_shuffle, font=self.fa_font_big)
+        self.shuffle_btn = self._make_fa_btn(btn_row, "", self._toggle_shuffle, icon="shuffle", isize=19, padx=6, pady=6)
         self.shuffle_btn.pack(side=tk.LEFT, padx=4)
         self._add_tooltip(self.shuffle_btn, "tooltip_shuffle")
         self._theme_ui_hooks.append(self._apply_shuffle_btn)
         self._apply_shuffle_btn()
-        self.stop_btn = self._make_fa_btn(btn_row, FA["stop"], self.stop, font=self.fa_font_big)
+        self.stop_btn = self._make_fa_btn(btn_row, "", self.stop, icon="stop", isize=19, padx=6, pady=6)
         self.stop_btn.pack(side=tk.LEFT, padx=(4, 0))
         # ⏱ таймер сна (v1.3.29): кнопка открывает меню выбора; рядом живёт
         # подпись с обратным отсчётом — статус-бар постоянно перезаписывается
         # другими сообщениями, а эта метка всегда на виду и не спорит ни с кем.
-        self.sleep_btn = self._make_fa_btn(btn_row, FA["sleep"], self._open_sleep_dialog, font=self.fa_font_big)
+        self.sleep_btn = self._make_fa_btn(btn_row, "", self._open_sleep_dialog, icon="sleep", isize=19, padx=6, pady=6)
         self.sleep_btn.pack(side=tk.LEFT, padx=(8, 0))
         self._add_tooltip(self.sleep_btn, "tooltip_sleep")
         self.sleep_label = self._reg(tk.Label(btn_row, text="", bg=COLORS["bg"], fg=COLORS["accent"],
                                     font=(self.ui_family, 9, "bold")), bg="bg", fg="accent")
         self.sleep_label.pack(side=tk.LEFT, padx=(4, 0))
-        # v1.4.0: скорость/тон (Nightcore / Slowed+Reverb) — диалог с ползунками
-        self.speed_btn = self._make_fa_btn(btn_row, FA["speed"], self._open_speed_dialog, font=self.fa_font_big)
-        self.speed_btn.pack(side=tk.LEFT, padx=(8, 0))
-        self._add_tooltip(self.speed_btn, "tooltip_speed")
+        # v1.4.2: одна кнопка «Звук» — отдельное окно с эквалайзером и
+        # скоростью/тоном (Nightcore / Slowed+Reverb). Inline-ползунки EQ
+        # больше не толкаются в транспортный ряд — там было тесно и messy.
+        self.sound_btn = self._make_fa_btn(btn_row, "", self._open_sound_dialog, icon="eq", isize=19, padx=6, pady=6)
+        self.sound_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self.speed_btn = self.sound_btn  # совместимость со старыми скриптами/тестами
+        self._add_tooltip(self.sound_btn, "tooltip_sound")
         self.speed_label = self._reg(tk.Label(btn_row, text="", bg=COLORS["bg"], fg=COLORS["accent_dz"],
                                     font=(self.ui_family, 9, "bold")), bg="bg", fg="accent_dz")
         self.speed_label.pack(side=tk.LEFT, padx=(4, 0))
-        self._theme_ui_hooks.append(self._apply_speed_btn)
+        self._theme_ui_hooks.append(self._apply_sound_btn)
 
         vol = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
         self._vol_frame = vol  # цель горизонтальной распорки ряда (_apply_interface)
         vol.pack(side=tk.RIGHT)
-        vol_icon = self._reg(tk.Label(vol, text=FA["volume"], bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                            font=self.fa_font_small), bg="bg", fg="fg_secondary")
-        vol_icon.pack(side=tk.LEFT)
+        self._vec_label(vol, "volume", isize=15, role="fg_secondary")
         self.volume_var = tk.DoubleVar(value=self.config.get("volume", 0.7))
         self.volume_scale = self._reg(tk.Scale(vol, from_=0, to=1, resolution=0.05, orient=tk.HORIZONTAL,
                                      variable=self.volume_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
@@ -2145,85 +2181,10 @@ class LRed:
         self._btn_spacer_l = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
         self._btn_spacer_r = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
 
-        # ===== 3-BAND EQUALIZER =====
-        self.eq_frame = self._reg(tk.Frame(btn_row, bg=COLORS["bg"]), bg="bg")
-        eq_frame = self.eq_frame
-        eq_frame.pack(side=tk.RIGHT, padx=(0, 8))
-
-        # Preset — значения комбо локализованы; стабильные ключи лежат в
-        # EQ_PRESET_KEYS и пишутся в конфиг (v1.3.19: пресетов стало больше)
-        self.eq_preset_var = tk.StringVar(value=self.t("eq_off"))
-        self.eq_preset_combo = ttk.Combobox(eq_frame, textvariable=self.eq_preset_var,
-                                            values=self._eq_values(),
-                                            width=10, state="readonly", font=(self.ui_family, 8),
-                                            style="Custom.TCombobox")
-        self.eq_preset_combo.pack(side=tk.LEFT, padx=(0, 6))
-        self.eq_preset_combo.bind("<<ComboboxSelected>>", self._on_eq_preset)
-
-        # Bass Gain
-        self.eq_bass_var = tk.DoubleVar(value=5)
-        self.eq_bass_scale = self._reg(tk.Scale(eq_frame, from_=-15, to=15, resolution=1, orient=tk.HORIZONTAL,
-                                      variable=self.eq_bass_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                      highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
-                                      activebackground=COLORS["accent"], showvalue=True,
-                                      length=60, sliderlength=10, width=10, bd=0,
-                                      command=self._on_eq_param),
-                                      bg="bg", fg="fg_secondary", troughcolor="bg_tertiary", activebackground="accent")
-        self.eq_bass_scale.pack(side=tk.LEFT, padx=(0, 2))
-        self._reg(tk.Label(eq_frame, text="B", bg=COLORS["bg"], fg=COLORS["accent"],
-                  font=(self.ui_family, 7, "bold")), bg="bg", fg="accent").pack(side=tk.LEFT, padx=(0, 4))
-
-        # Bass Freq
-        self.eq_bass_freq_var = tk.DoubleVar(value=80)
-        self.eq_bass_freq_scale = self._reg(tk.Scale(eq_frame, from_=20, to=500, resolution=10, orient=tk.HORIZONTAL,
-                                           variable=self.eq_bass_freq_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                           highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
-                                           activebackground=COLORS["accent"], showvalue=True,
-                                           length=60, sliderlength=10, width=10, bd=0,
-                                           command=self._on_eq_param),
-                                           bg="bg", fg="fg_secondary", troughcolor="bg_tertiary", activebackground="accent")
-        self.eq_bass_freq_scale.pack(side=tk.LEFT, padx=(0, 2))
-        self._reg(tk.Label(eq_frame, text="Hz", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                  font=(self.ui_family, 7)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 4))
-
-        # Bass Width
-        self.eq_bass_w_var = tk.DoubleVar(value=80)
-        self.eq_bass_w_scale = self._reg(tk.Scale(eq_frame, from_=10, to=300, resolution=10, orient=tk.HORIZONTAL,
-                                        variable=self.eq_bass_w_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                        highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
-                                        activebackground=COLORS["accent"], showvalue=True,
-                                        length=50, sliderlength=10, width=10, bd=0,
-                                        command=self._on_eq_param),
-                                        bg="bg", fg="fg_secondary", troughcolor="bg_tertiary", activebackground="accent")
-        self.eq_bass_w_scale.pack(side=tk.LEFT, padx=(0, 2))
-        self._reg(tk.Label(eq_frame, text="W", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                  font=(self.ui_family, 7)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 6))
-
-        # Mid Gain
-        self.eq_mid_var = tk.DoubleVar(value=0)
-        self.eq_mid_scale = self._reg(tk.Scale(eq_frame, from_=-15, to=15, resolution=1, orient=tk.HORIZONTAL,
-                                     variable=self.eq_mid_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                     highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
-                                     activebackground=COLORS["accent"], showvalue=True,
-                                     length=60, sliderlength=10, width=10, bd=0,
-                                     command=self._on_eq_param),
-                                     bg="bg", fg="fg_secondary", troughcolor="bg_tertiary", activebackground="accent")
-        self.eq_mid_scale.pack(side=tk.LEFT, padx=(0, 2))
-        self._reg(tk.Label(eq_frame, text="M", bg=COLORS["bg"], fg=COLORS["accent_dz"],
-                  font=(self.ui_family, 7, "bold")), bg="bg", fg="accent_dz").pack(side=tk.LEFT, padx=(0, 4))
-
-        # Treble Gain
-        self.eq_treble_var = tk.DoubleVar(value=2)
-        self.eq_treble_scale = self._reg(tk.Scale(eq_frame, from_=-15, to=15, resolution=1, orient=tk.HORIZONTAL,
-                                        variable=self.eq_treble_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                        highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
-                                        activebackground=COLORS["accent"], showvalue=True,
-                                        length=60, sliderlength=10, width=10, bd=0,
-                                        command=self._on_eq_param),
-                                        bg="bg", fg="fg_secondary", troughcolor="bg_tertiary", activebackground="accent")
-        self.eq_treble_scale.pack(side=tk.LEFT, padx=(0, 2))
-        self._reg(tk.Label(eq_frame, text="T", bg=COLORS["bg"], fg=COLORS["accent_it"],
-                  font=(self.ui_family, 7, "bold")), bg="bg", fg="accent_it").pack(side=tk.LEFT)
+        # ===== ЗВУК (v1.4.2): EQ и скорость/тон вынесены в отдельное окно.
+        # Виджеты EQ создаются один раз в невидимом фрейме (_build_sound_panel);
+        # кнопка с иконкой ползунков в транспорте показывает/прячет окно.
+        self._build_sound_panel()
 
 
         self.status_label = self._reg(tk.Label(self.root, text=self.t("ready"), bg=COLORS["bg_secondary"],
@@ -2328,23 +2289,131 @@ class LRed:
         if self._lyrics_open:
             self._show_lyrics_panel()
 
-    def _make_fa_btn(self, parent, text, cmd, font=None, padx=8, pady=4, accent=False):
+    def _make_fa_btn(self, parent, text, cmd, font=None, padx=8, pady=4, accent=False,
+                     icon=None, isize=16):
         """Плоская кнопка с ховером. accent=True — кнопка в акцентном цвете темы
-        (главная кнопка Play). Ховер и смена темы читают палитру на лету."""
+        (главная кнопка Play). Ховер и смена темы читают палитру на лету.
+        v1.4.2: icon=<имя> — векторная PIL-иконка вместо юникод-глифа: единый
+        стиль, перекраска под тему и полная независимость от шрифтов системы
+        (тофу-«□» из скриншота v1.4.1 невозможен)."""
         f = font or self.fa_font
         rest = "accent" if accent else "btn_bg"
         hov = "accent_hover" if accent else "btn_hover"
         fg_role = "accent_fg" if accent else "fg"
-        btn = tk.Button(parent, text=text, bg=COLORS[rest], fg=COLORS[fg_role],
-                        activebackground=COLORS[hov], activeforeground=COLORS[fg_role],
-                        relief=tk.FLAT, font=f, cursor="hand2", padx=padx, pady=pady, command=cmd,
-                        borderwidth=0, highlightthickness=0)
+        if icon:
+            img = vector_photo(self.root, icon, isize, COLORS[fg_role])
+            # Tk игнорирует padx/pady у кнопок-картинок: размеры задаём в пикселях
+            btn = tk.Button(parent, image=img, text="", bg=COLORS[rest], fg=COLORS[fg_role],
+                            activebackground=COLORS[hov], activeforeground=COLORS[fg_role],
+                            relief=tk.FLAT, cursor="hand2", command=cmd,
+                            width=isize + padx * 2, height=isize + pady * 2,
+                            borderwidth=0, highlightthickness=0)
+            btn._vec_img = img
+            btn._vec_name, btn._vec_size, btn._fg_role = icon, isize, fg_role
+            self._vec_btns.append(btn)
+        else:
+            btn = tk.Button(parent, text=text, bg=COLORS[rest], fg=COLORS[fg_role],
+                            activebackground=COLORS[hov], activeforeground=COLORS[fg_role],
+                            relief=tk.FLAT, font=f, cursor="hand2", padx=padx, pady=pady, command=cmd,
+                            borderwidth=0, highlightthickness=0)
         btn._rest_role, btn._hover_role = rest, hov
         btn.bind("<Enter>", lambda e, b=btn: b.configure(bg=COLORS[b._hover_role]))
         btn.bind("<Leave>", lambda e, b=btn: b.configure(bg=COLORS[b._rest_role]))
         self._reg(btn, bg=rest, fg=fg_role,
                   activebackground=hov, activeforeground=fg_role)
         return btn
+
+    def _set_vec_color(self, btn, role):
+        """Перекрасить векторную иконку кнопки в роль палитры (подсветка состояния:
+        repeat/shuffle/sound — активная иконка акцентом, а не только фон)."""
+        try:
+            img = vector_photo(self.root, btn._vec_name, btn._vec_size, COLORS[role])
+            btn._fg_role = role
+            btn.configure(image=img)
+            btn._vec_img = img
+        except Exception:
+            pass
+
+    def _vec_label(self, parent, icon, isize=15, role="fg_secondary"):
+        """Метка-иконка (не кнопка): та же векторная система и та же перекраска."""
+        img = vector_photo(self.root, icon, isize, COLORS[role])
+        lab = self._reg(tk.Label(parent, image=img, bg=COLORS["bg"]), bg="bg")
+        lab._vec_img = img
+        lab._vec_name, lab._vec_size, lab._fg_role = icon, isize, role
+        self._vec_labels.append(lab)
+        lab.pack(side=tk.LEFT)
+        return lab
+
+    def _refresh_vector_icons(self):
+        """Хук темы: перегенерировать все векторные иконки в цветах новой палитры
+        (кнопки, метки, вкладки) и обновить подсветку кнопки «Звук»."""
+        for b in list(self._vec_btns):
+            try:
+                if not b.winfo_exists():
+                    self._vec_btns.remove(b)
+                    continue
+            except tk.TclError:
+                self._vec_btns.remove(b)
+                continue
+            img = vector_photo(self.root, b._vec_name, b._vec_size, COLORS[b._fg_role])
+            b.configure(image=img)
+            b._vec_img = img
+        for lab in list(self._vec_labels):
+            try:
+                if not lab.winfo_exists():
+                    self._vec_labels.remove(lab)
+                    continue
+            except tk.TclError:
+                self._vec_labels.remove(lab)
+                continue
+            img = vector_photo(self.root, lab._vec_name, lab._vec_size, COLORS[lab._fg_role])
+            lab.configure(image=img)
+            lab._vec_img = img
+        for key, frame in getattr(self, "_tabs", {}).items():
+            if key in self._tab_imgs:
+                try:
+                    self.notebook.tab(frame, image=vector_photo(
+                        self.root, self._tab_icons[key], 14, COLORS["fg"]))
+                except (tk.TclError, KeyError):
+                    pass
+        self._apply_sound_btn()
+
+    def _vec_heading(self, tree, col, icon):
+        """Заголовок колонки таблицы векторной иконкой вместо юникод-глифа
+        (⏱/📡/♥ — тофу на системах без нужных шрифтов)."""
+        img = vector_photo(self.root, icon, 14, COLORS["fg_secondary"])
+        tree.heading(col, image=img, text="")
+        store = getattr(tree, "_vec_head_imgs", None)
+        if store is None:
+            store = {}
+            tree._vec_head_imgs = store
+        store[col] = img
+        for i, (t, c, _ic) in enumerate(list(self._vec_headings)):
+            if t is tree and c == col:
+                self._vec_headings[i] = (tree, col, icon)
+                break
+        else:
+            self._vec_headings.append((tree, col, icon))
+
+    def _tab_add_kw(self, key):
+        """kwargs для notebook.add: текст вкладки без ведущего эмодзи-глифа
+        (глиф заменяет векторная иконка слева)."""
+        txt = self.t(key + "_tab")
+        txt = txt.split(" ", 1)[1] if " " in txt else txt
+        img = vector_photo(self.root, self._tab_icons[key], 14, COLORS["fg"])
+        self._tab_imgs[key] = img
+        return {"text": txt, "image": img, "compound": "left"}
+
+    def _set_play_icon(self, playing):
+        """Подмена векторной иконки play/pause (v1.4.2: иконки вместо глифов)."""
+        try:
+            name = "pause" if playing else "play"
+            img = vector_photo(self.root, name, 22, COLORS["accent_fg"])
+            self.play_btn.configure(image=img)
+            self.play_btn._vec_img = img
+            self.play_btn._vec_name = name
+        except Exception:
+            pass
 
     def _add_tooltip(self, widget, key):
         """Тултип с ленивым текстом (ключ i18n): язык меняется без перепривязки."""
@@ -2478,7 +2547,8 @@ class LRed:
                                 "rec": self.t("rec_tab"), "pl": self.t("pl_tab")})
         if self.notebook.tabs():
             for i, key in enumerate(self._tab_order):
-                self.notebook.tab(i, text=self._tab_texts[key])
+                # v1.4.2: текст вкладки без ведущего эмодзи-глифа (иконка векторная)
+                self.notebook.tab(i, text=self._tab_texts[key].split(" ", 1)[-1])
         self.limit_label.configure(text=self.t("limit"))
         self.meta_label.configure(text=self.t("meta"))
         # Плейсхолдер обновляем, но НЕ стираем введённый пользователем запрос
@@ -2492,14 +2562,15 @@ class LRed:
         self.tree.heading("#", text=self.t("col_num"))
         self.tree.heading("artist", text=self.t("col_artist"))
         self.tree.heading("title", text=self.t("col_title"))
-        self.tree.heading("duration", text=self.t("col_dur"))
-        self.tree.heading("src", text=self.t("col_src"))
-        self.tree.heading("fav", text=self.t("col_fav"))
+        # v1.4.2: колонки-глифы (⏱/📡/♥) — векторные иконки, язык не меняет их
+        self._vec_heading(self.tree, "duration", "clock")
+        self._vec_heading(self.tree, "src", "radio")
+        self._vec_heading(self.tree, "fav", "heart")
         self.fav_tree.heading("#", text=self.t("col_num"))
         self.fav_tree.heading("artist", text=self.t("col_artist"))
         self.fav_tree.heading("title", text=self.t("col_title"))
-        self.fav_tree.heading("duration", text=self.t("col_dur"))
-        self.fav_tree.heading("src", text=self.t("col_src"))
+        self._vec_heading(self.fav_tree, "duration", "clock")
+        self._vec_heading(self.fav_tree, "src", "radio")
         self.fav_count_label.configure(text=self.t("fav_count", len(self.fav_mgr.get_all())))
         # Лента рекомендаций (v1.3.21): вкладка, фильтры, столбец «Почему» и строки
         self._tab_texts["rec"] = self.t("rec_tab")
@@ -2571,6 +2642,12 @@ class LRed:
                 pass
         # Эквалайзер: подписи пресетов локализованы
         self.refresh_eq_combo()
+        # v1.4.2: тексты постоянного окна «Звук» обновляем под текущий язык
+        for w, key_i18n in getattr(self, "_sound_i18n", []):
+            try:
+                w.configure(text=self.t(key_i18n))
+            except tk.TclError:
+                pass
         if not self.player.is_playing and not self.player.is_paused:
             if self._resume_pending:
                 # ⏵ карточка возобновления не должна затираться «Ничего не играет»
@@ -3631,10 +3708,12 @@ class LRed:
             self.repeat_btn.configure(bg=COLORS["accent"], fg=COLORS["accent_fg"],
                                       activebackground=COLORS["accent_hover"],
                                       activeforeground=COLORS["accent_fg"])
+            self._set_vec_color(self.repeat_btn, "accent_fg")
         else:
             self.repeat_btn.configure(bg=COLORS["btn_bg"], fg=COLORS["fg"],
                                       activebackground=COLORS["btn_hover"],
                                       activeforeground=COLORS["fg"])
+            self._set_vec_color(self.repeat_btn, "fg")
 
     # ============================================================
     # 🔀 ПЕРЕМЕШИВАНИЕ ОЧЕРЕДИ (v1.3.29)
@@ -3663,10 +3742,12 @@ class LRed:
             self.shuffle_btn.configure(bg=COLORS["accent"], fg=COLORS["accent_fg"],
                                        activebackground=COLORS["accent_hover"],
                                        activeforeground=COLORS["accent_fg"])
+            self._set_vec_color(self.shuffle_btn, "accent_fg")
         else:
             self.shuffle_btn.configure(bg=COLORS["btn_bg"], fg=COLORS["fg"],
                                        activebackground=COLORS["btn_hover"],
                                        activeforeground=COLORS["fg"])
+            self._set_vec_color(self.shuffle_btn, "fg")
 
     def _shuffle_next_index(self, wrap=False):
         """Индекс следующего трека в случайном порядке или None (весь список
@@ -4319,7 +4400,7 @@ class LRed:
         self._ui(lambda: self.meta_bio_label.configure(text=""))
         self._last_meta = {}
         self._ui(lambda s=source: self._set_source_badge(s, active=False))
-        self._ui(lambda: self.play_btn.configure(text=FA["play"]))
+        self._ui(lambda: self._set_play_icon(False))
         self._ui(lambda: self.progress_bar.set_value(0))
         self._ui(lambda: self.progress_label.configure(text="0:00 / 0:00"))
         self._ui_set_status(f"[{source.upper()}] Loading...")
@@ -4484,7 +4565,7 @@ class LRed:
             except Exception:
                 pass
             src_label = source[:2].upper()
-            self._ui(lambda: self.play_btn.configure(text=FA["pause"]))
+            self._ui(lambda: self._set_play_icon(True))
             self._ui(lambda: self.track_label.configure(text=track["title"][:70]))
             self._ui(lambda: self.artist_label.configure(text=self._artist_line(track)))
             self._ui(lambda s=source: self._set_source_badge(s, active=True))
@@ -5155,7 +5236,8 @@ class LRed:
                               style="Custom.Treeview", selectmode="browse")
         a_tree.heading("#", text=self.t("col_num"), anchor=tk.W)
         a_tree.heading("title", text=self.t("col_title"), anchor=tk.W)
-        a_tree.heading("duration", text=self.t("col_dur"), anchor=tk.CENTER)
+        a_tree.heading("duration", anchor=tk.CENTER)
+        self._vec_heading(a_tree, "duration", "clock")
         a_tree.column("#", width=36, minwidth=36, anchor=tk.W)
         a_tree.column("title", width=460, minwidth=200, anchor=tk.W)
         a_tree.column("duration", width=64, minwidth=64, anchor=tk.CENTER)
@@ -5378,10 +5460,10 @@ class LRed:
             return
         self.player.pause()
         if self.player.is_paused:
-            self.play_btn.configure(text=FA["play"])
+            self._set_play_icon(False)
             self.status_label.configure(text=self.t("paused"))
         else:
-            self.play_btn.configure(text=FA["pause"])
+            self._set_play_icon(True)
             track = self.player.current_track or {}
             src = track.get("source", "?")[:2].upper()
             self.status_label.configure(text=f"[{src}] ▶ {track.get('artist', '')} — {track.get('title', '')[:30]}...")
@@ -5390,7 +5472,7 @@ class LRed:
         self._play_seq += 1  # отменяем все ещё висящие воркеры загрузки
         self._failed_keys.clear()  # битые из прошлой сессии очереди не должны портить новую
         self.player.stop()
-        self.play_btn.configure(text=FA["play"])
+        self._set_play_icon(False)
         self.progress_bar.set_value(0)
         self.progress_label.configure(text="0:00 / 0:00")
         self._reset_chapters_ui()  # v1.4.0: главы остановленного трека не актуальны
@@ -5797,6 +5879,7 @@ class LRed:
         self.player.eq_mid_gain = self.eq_mid_var.get()
         self.player.eq_treble_gain = self.eq_treble_var.get()
         log_info(f"[EQ] Preset: {key}")
+        self._apply_sound_btn()
         self._save_eq_config()
         self._eq_apply_now()
 
@@ -5812,6 +5895,7 @@ class LRed:
         self.player.eq_bass_width = self.eq_bass_w_var.get()
         self.player.eq_mid_gain = self.eq_mid_var.get()
         self.player.eq_treble_gain = self.eq_treble_var.get()
+        self._apply_sound_btn()
         self._save_eq_config()
         # Debounced live apply
         if hasattr(self, '_eq_restart_id'):
@@ -5925,62 +6009,141 @@ class LRed:
         except Exception:
             pass
 
-    def _apply_speed_btn(self):
-        """Хук темы: кнопка подсвечена акцентом, когда скорость/тон активны."""
-        try:
-            active = self.player.speed_enabled()
-            self.speed_btn.configure(fg=COLORS["accent"] if active else COLORS["fg"])
-        except Exception:
-            pass
+    # (старый _apply_speed_btn перенесён к окну «Звук»: _apply_sound_btn + алиас)
 
-    def _open_speed_dialog(self):
-        if getattr(self, "_speed_win", None) is not None:
-            try:
-                self._speed_win.lift()
-                self._speed_win.focus_set()
-                return
-            except tk.TclError:
-                self._speed_win = None
+    # ============================================================
+    # ОКНО «ЗВУК» (v1.4.2): эквалайзер + скорость/тон — отдельное окно
+    # по одной кнопке в транспорте. Постоянное скрытое Toplevel:
+    # показ/скрытие — deiconify/withdraw, пересоздания нет.
+    # ============================================================
+    def _build_sound_panel(self):
+        # Постоянное скрытое окно (withdraw): виджеты создаются один раз,
+        # окно только показывается/прячется — параметры EQ/скорости живут
+        # и применяются даже при закрытом окне (restore/save/config — как раньше).
         win = tk.Toplevel(self.root)
-        self._speed_win = win
-        win.title(self.t("speed_title"))
+        self._sound_win = win
+        self._speed_win = win  # совместимость со старыми ссылками
+        win.title(self.t("sound_title"))
         win.configure(bg=COLORS["bg"])
         win.transient(self.root)
         win.resizable(False, False)
-        self._dialog_themed = []
-        dlg = lambda w, **spec: self._dialog_themed.append((w, spec)) or w
+        win.withdraw()
+        win.protocol("WM_DELETE_WINDOW", win.withdraw)
+        win.bind("<Escape>", lambda _e: win.withdraw())
+        panel = win
+        self._sound_i18n = []  # (виджет, ключ i18n) — смена языка обновляет тексты
 
-        def _destroyed(e=None):
-            if e is not None and e.widget is not win:
-                return
-            self._dialog_themed = []
-            if self._speed_win is win:
-                self._speed_win = None
+        _t = self._reg(tk.Label(panel, text=self.t("sound_title"), bg=COLORS["bg"], fg=COLORS["fg"],
+                           font=(self.ui_family, 12, "bold"), anchor="w"),
+                  bg="bg", fg="fg")
+        _t.pack(fill="x", padx=18, pady=(12, 2))
+        self._sound_i18n.append((_t, "sound_title"))
 
-        win.bind("<Destroy>", _destroyed)
-        win.bind("<Escape>", lambda _e: win.destroy())
+        # --- Эквалайзер ---
+        _t = self._reg(tk.Label(panel, text=self.t("eq_section"), bg=COLORS["bg"], fg=COLORS["accent"],
+                           font=(self.ui_family, 10, "bold"), anchor="w"),
+                  bg="bg", fg="accent")
+        _t.pack(fill="x", padx=18, pady=(6, 2))
+        self._sound_i18n.append((_t, "eq_section"))
 
-        dlg(tk.Label(win, text=self.t("speed_title"), bg=COLORS["bg"], fg=COLORS["fg"],
-                     font=(self.ui_family, 12, "bold"), anchor="w"),
-            bg="bg", fg="fg").pack(fill="x", padx=16, pady=(12, 2))
-        dlg(tk.Label(win, text="Nightcore / Slowed + Reverb — asetrate + aresample + atempo + aecho",
-                     bg=COLORS["bg"], fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor="w"),
-            bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(0, 8))
+        # Preset — значения комбо локализованы; стабильные ключи лежат в
+        # EQ_PRESET_KEYS и пишутся в конфиг (v1.3.19: пресетов стало больше)
+        self.eq_preset_var = tk.StringVar(value=self.t("eq_off"))
+        self.eq_preset_combo = ttk.Combobox(panel, textvariable=self.eq_preset_var,
+                                            values=self._eq_values(),
+                                            width=14, state="readonly", font=(self.ui_family, 9),
+                                            style="Custom.TCombobox")
+        self.eq_preset_combo.pack(fill="x", padx=18, pady=(0, 6))
+        self.eq_preset_combo.bind("<<ComboboxSelected>>", self._on_eq_preset)
 
-        rate_var = tk.DoubleVar(value=float(self.player.speed_rate))
-        pitch_var = tk.DoubleVar(value=float(self.player.pitch_semitones))
-        echo_var = tk.BooleanVar(value=bool(self.player.speed_reverb))
-        guard = {"on": False}  # пресеты двигают слайдеры — не считать это ручным вводом
+        def _eqrow():
+            fr = self._reg(tk.Frame(panel, bg=COLORS["bg"]), bg="bg")
+            fr.pack(fill="x", padx=18, pady=(2, 0))
+            return fr
+
+        def _eqscale(row, var, lo, hi, res, length):
+            return self._reg(tk.Scale(row, from_=lo, to=hi, resolution=res, orient=tk.HORIZONTAL,
+                            variable=var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                            highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
+                            activebackground=COLORS["accent"], showvalue=True,
+                            length=length, sliderlength=12, width=12, bd=0,
+                            command=self._on_eq_param),
+                            bg="bg", fg="fg_secondary", troughcolor="bg_tertiary", activebackground="accent")
+
+        # НЧ (Bass) — усиление; отдельной строкой частота и ширина
+        row = _eqrow()
+        _l = self._reg(tk.Label(row, text=self.t("eq_bass"), bg=COLORS["bg"], fg=COLORS["fg"],
+                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+        _l.pack(side=tk.LEFT)
+        self._sound_i18n.append((_l, "eq_bass"))
+        self.eq_bass_var = tk.DoubleVar(value=5)
+        self.eq_bass_scale = _eqscale(row, self.eq_bass_var, -15, 15, 1, 160)
+        self.eq_bass_scale.pack(side=tk.LEFT, padx=(4, 0))
+
+        row = _eqrow()
+        _l = self._reg(tk.Label(row, text=self.t("eq_freq_lbl"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg_secondary")
+        _l.pack(side=tk.LEFT)
+        self._sound_i18n.append((_l, "eq_freq_lbl"))
+        self.eq_bass_freq_var = tk.DoubleVar(value=80)
+        self.eq_bass_freq_scale = _eqscale(row, self.eq_bass_freq_var, 20, 500, 10, 110)
+        self.eq_bass_freq_scale.pack(side=tk.LEFT, padx=(4, 0))
+        self._reg(tk.Label(row, text="Hz", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                  font=(self.ui_family, 8)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(2, 8))
+        self.eq_bass_w_var = tk.DoubleVar(value=80)
+        self.eq_bass_w_scale = _eqscale(row, self.eq_bass_w_var, 10, 300, 10, 110)
+        self.eq_bass_w_scale.pack(side=tk.LEFT, padx=(4, 0))
+        self._reg(tk.Label(row, text="W", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                  font=(self.ui_family, 8)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(2, 0))
+
+        # СЧ (Mid)
+        row = _eqrow()
+        _l = self._reg(tk.Label(row, text=self.t("eq_mid_row"), bg=COLORS["bg"], fg=COLORS["fg"],
+                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+        _l.pack(side=tk.LEFT)
+        self._sound_i18n.append((_l, "eq_mid_row"))
+        self.eq_mid_var = tk.DoubleVar(value=0)
+        self.eq_mid_scale = _eqscale(row, self.eq_mid_var, -15, 15, 1, 160)
+        self.eq_mid_scale.pack(side=tk.LEFT, padx=(4, 0))
+
+        # ВЧ (Treble)
+        row = _eqrow()
+        _l = self._reg(tk.Label(row, text=self.t("eq_treble_row"), bg=COLORS["bg"], fg=COLORS["fg"],
+                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+        _l.pack(side=tk.LEFT)
+        self._sound_i18n.append((_l, "eq_treble_row"))
+        self.eq_treble_var = tk.DoubleVar(value=2)
+        self.eq_treble_scale = _eqscale(row, self.eq_treble_var, -15, 15, 1, 160)
+        self.eq_treble_scale.pack(side=tk.LEFT, padx=(4, 0))
+
+        self._reg(tk.Frame(panel, bg=COLORS["bg_tertiary"], height=1), bg="bg_tertiary"
+                  ).pack(fill="x", padx=18, pady=(10, 6))
+
+        # --- Скорость / Тон (v1.4.0): Nightcore / Slowed+Reverb ---
+        _t = self._reg(tk.Label(panel, text=self.t("speed_title"), bg=COLORS["bg"], fg=COLORS["accent"],
+                           font=(self.ui_family, 10, "bold"), anchor="w"),
+                  bg="bg", fg="accent")
+        _t.pack(fill="x", padx=18, pady=(0, 2))
+        self._sound_i18n.append((_t, "speed_title"))
+        self._reg(tk.Label(panel, text="Nightcore / Slowed + Reverb — asetrate + aresample + atempo + aecho",
+                           bg=COLORS["bg"], fg=COLORS["fg_secondary"], font=(self.ui_family, 8), anchor="w"),
+                  bg="bg", fg="fg_secondary").pack(fill="x", padx=18, pady=(0, 4))
+
+        self.speed_rate_var = tk.DoubleVar(value=float(getattr(self.player, "speed_rate", 1.0)))
+        self.speed_pitch_var = tk.DoubleVar(value=float(getattr(self.player, "pitch_semitones", 0.0)))
+        self.speed_echo_var = tk.BooleanVar(value=bool(getattr(self.player, "speed_reverb", False)))
+        # пресеты двигают слайдеры — не считать это ручным вводом
+        self._speed_preset_guard = False
 
         def _apply_params():
             try:
-                self.player.speed_rate = max(0.75, min(1.5, float(rate_var.get())))
-                self.player.pitch_semitones = max(-6.0, min(6.0, float(pitch_var.get())))
-                self.player.speed_reverb = bool(echo_var.get())
+                self.player.speed_rate = max(0.75, min(1.5, float(self.speed_rate_var.get())))
+                self.player.pitch_semitones = max(-6.0, min(6.0, float(self.speed_pitch_var.get())))
+                self.player.speed_reverb = bool(self.speed_echo_var.get())
             except Exception:
                 return
             self._update_speed_badge()
-            self._apply_speed_btn()
+            self._apply_sound_btn()
             self._save_speed_config()
             if hasattr(self, "_speed_restart_id"):
                 try:
@@ -5990,77 +6153,110 @@ class LRed:
             self._speed_restart_id = self.root.after(500, self._speed_apply_now)
 
         def _on_param(_v=None):
-            if guard["on"]:
+            if self._speed_preset_guard:
                 return
             _apply_params()
 
-        row1 = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
-        row1.pack(fill="x", padx=16, pady=(4, 0))
-        dlg(tk.Label(row1, text=self.t("speed_tempo"), bg=COLORS["bg"], fg=COLORS["fg"],
-                     font=(self.ui_family, 10), width=16, anchor="w"),
-            bg="bg", fg="fg").pack(side=tk.LEFT)
-        dlg(tk.Scale(row1, from_=0.75, to=1.5, resolution=0.05, orient=tk.HORIZONTAL,
-                     variable=rate_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
-                     activebackground=COLORS["accent"], showvalue=True, length=180,
-                     sliderlength=14, width=14, bd=0, command=_on_param),
-            bg="bg", fg="fg_secondary", troughcolor="bg_tertiary",
-            activebackground="accent").pack(side=tk.LEFT, padx=(6, 0))
+        row = _eqrow()
+        _l = self._reg(tk.Label(row, text=self.t("speed_tempo"), bg=COLORS["bg"], fg=COLORS["fg"],
+                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+        _l.pack(side=tk.LEFT)
+        self._sound_i18n.append((_l, "speed_tempo"))
+        self._reg(tk.Scale(row, from_=0.75, to=1.5, resolution=0.05, orient=tk.HORIZONTAL,
+                  variable=self.speed_rate_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                  highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
+                  activebackground=COLORS["accent"], showvalue=True, length=160,
+                  sliderlength=12, width=12, bd=0, command=_on_param),
+                  bg="bg", fg="fg_secondary", troughcolor="bg_tertiary",
+                  activebackground="accent").pack(side=tk.LEFT, padx=(4, 0))
 
-        row2 = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
-        row2.pack(fill="x", padx=16, pady=(4, 0))
-        dlg(tk.Label(row2, text=self.t("speed_pitch"), bg=COLORS["bg"], fg=COLORS["fg"],
-                     font=(self.ui_family, 10), width=16, anchor="w"),
-            bg="bg", fg="fg").pack(side=tk.LEFT)
-        dlg(tk.Scale(row2, from_=-6, to=6, resolution=1, orient=tk.HORIZONTAL,
-                     variable=pitch_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
-                     activebackground=COLORS["accent"], showvalue=True, length=180,
-                     sliderlength=14, width=14, bd=0, command=_on_param),
-            bg="bg", fg="fg_secondary", troughcolor="bg_tertiary",
-            activebackground="accent").pack(side=tk.LEFT, padx=(6, 0))
+        row = _eqrow()
+        _l = self._reg(tk.Label(row, text=self.t("speed_pitch"), bg=COLORS["bg"], fg=COLORS["fg"],
+                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+        _l.pack(side=tk.LEFT)
+        self._sound_i18n.append((_l, "speed_pitch"))
+        self._reg(tk.Scale(row, from_=-6, to=6, resolution=1, orient=tk.HORIZONTAL,
+                  variable=self.speed_pitch_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                  highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
+                  activebackground=COLORS["accent"], showvalue=True, length=160,
+                  sliderlength=12, width=12, bd=0, command=_on_param),
+                  bg="bg", fg="fg_secondary", troughcolor="bg_tertiary",
+                  activebackground="accent").pack(side=tk.LEFT, padx=(4, 0))
 
-        row3 = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
-        row3.pack(fill="x", padx=16, pady=(6, 0))
-        echo_cb = dlg(tk.Checkbutton(row3, text=self.t("speed_echo"), variable=echo_var,
-                                     command=_on_param, bg=COLORS["bg"], fg=COLORS["fg"],
-                                     activebackground=COLORS["bg"], selectcolor=COLORS["bg_tertiary"],
-                                     highlightthickness=0, bd=0, font=(self.ui_family, 10)),
-                      bg="bg", fg="fg", activebackground="bg", selectcolor="bg_tertiary")
-        echo_cb.pack(side=tk.LEFT)
+        echo_cb = self._reg(tk.Checkbutton(panel, text=self.t("speed_echo"), variable=self.speed_echo_var,
+                          command=_on_param, bg=COLORS["bg"], fg=COLORS["fg"],
+                          activebackground=COLORS["bg"], selectcolor=COLORS["bg_tertiary"],
+                          highlightthickness=0, bd=0, font=(self.ui_family, 9)),
+                  bg="bg", fg="fg", activebackground="bg", selectcolor="bg_tertiary")
+        echo_cb.pack(fill="x", padx=18, pady=(4, 0))
+        self._sound_i18n.append((echo_cb, "speed_echo"))
 
-        presets = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
-        presets.pack(fill="x", padx=16, pady=(10, 0))
+        presets = self._reg(tk.Frame(panel, bg=COLORS["bg"]), bg="bg")
+        presets.pack(fill="x", padx=18, pady=(8, 0))
 
         def _preset(rate, pitch, echo):
             def handler():
-                guard["on"] = True
+                self._speed_preset_guard = True
                 try:
-                    rate_var.set(rate)
-                    pitch_var.set(pitch)
-                    echo_var.set(echo)
+                    self.speed_rate_var.set(rate)
+                    self.speed_pitch_var.set(pitch)
+                    self.speed_echo_var.set(echo)
                 finally:
-                    guard["on"] = False
+                    self._speed_preset_guard = False
                 _apply_params()
             return handler
 
-        for label, args in ((self.t("speed_preset_nc"), (1.25, 2.0, False)),
-                            (self.t("speed_preset_slowed"), (0.85, -1.0, True)),
-                            (self.t("speed_preset_off"), (1.0, 0.0, False))):
-            dlg(tk.Button(presets, text=label, command=_preset(*args),
-                          bg=COLORS["bg_tertiary"], fg=COLORS["fg"], activebackground=COLORS["hover"],
-                          activeforeground=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                          font=(self.ui_family, 9), padx=10, pady=4),
+        for key_i18n, args in (("speed_preset_nc", (1.25, 2.0, False)),
+                            ("speed_preset_slowed", (0.85, -1.0, True)),
+                            ("speed_preset_off", (1.0, 0.0, False))):
+            _b = self._reg(tk.Button(presets, text=self.t(key_i18n), command=_preset(*args),
+                       bg=COLORS["bg_tertiary"], fg=COLORS["fg"], activebackground=COLORS["hover"],
+                       activeforeground=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                       font=(self.ui_family, 9), padx=10, pady=4),
                 bg="bg_tertiary", fg="fg", activebackground="hover",
-                activeforeground="fg").pack(side=tk.LEFT, padx=(0, 6))
+                activeforeground="fg")
+            _b.pack(side=tk.LEFT, padx=(0, 6))
+            self._sound_i18n.append((_b, key_i18n))
 
-        dlg(tk.Button(win, text="OK",
-                      command=win.destroy, bg=COLORS["accent"], fg="#FFFFFF",
-                      activebackground=COLORS["hover"], relief=tk.FLAT, cursor="hand2",
-                      font=(self.ui_family, 9, "bold"), padx=14, pady=4),
+        self._reg(tk.Button(panel, text="OK",
+                   command=win.withdraw,
+                   bg=COLORS["accent"], fg="#FFFFFF",
+                   activebackground=COLORS["hover"], relief=tk.FLAT, cursor="hand2",
+                   font=(self.ui_family, 9, "bold"), padx=14, pady=4),
             bg="accent", fg="fg", activebackground="hover").pack(pady=(12, 12))
 
-        self._apply_speed_btn()
+        self._apply_sound_btn()
+
+    def _open_sound_dialog(self):
+        """Отдельное окно «Эквалайзер и скорость» (кнопка с иконкой ползунков).
+        Окно постоянное: показ/скрытие — deiconify/withdraw, виджеты не
+        пересоздаются ни при каком сценарии, параметры живут между открытиями."""
+        win = self._sound_win
+        try:
+            win.title(self.t("sound_title"))  # язык мог смениться с прошлого показа
+            win.deiconify()
+            win.lift()
+            win.focus_set()
+        except tk.TclError:
+            return
+        self._apply_sound_btn()
+
+    def _open_speed_dialog(self):
+        """Совместимость: окно «Скорость и тон» теперь часть окна «Звук»."""
+        return self._open_sound_dialog()
+
+    def _apply_sound_btn(self):
+        """Хук темы/состояния: кнопка «Звук» подсвечена акцентом (иконка
+        перекрашивается), когда EQ или скорость/тон активны."""
+        try:
+            active = self.player.speed_enabled() or bool(getattr(self.player, "eq_enabled", False))
+            self._set_vec_color(self.sound_btn, "accent" if active else "fg")
+        except Exception:
+            pass
+
+    def _apply_speed_btn(self):
+        """Совместимость: старое имя хука подсветки скорости."""
+        self._apply_sound_btn()
 
     # ============================================================
     # ГЛАВЫ ТРЕКА (v1.4.0) — кликабельные метки на прогресс-баре
@@ -6850,7 +7046,7 @@ class LRed:
         if self.notebook.tabs():
             return  # страницы уже на месте
         for key in self._tab_order:
-            self.notebook.add(self._tabs[key], text=self._tab_texts.get(key, key))
+            self.notebook.add(self._tabs[key], **self._tab_add_kw(key))
         try:
             self.notebook.select(self._tabs.get(self._active_tab_key, self._tabs["search"]))
         except tk.TclError:
@@ -6969,8 +7165,15 @@ class LRed:
         for b in (self.prev_btn, self.rewind_btn, self.forward_btn, self.next_btn,
                   self.repeat_btn, self.shuffle_btn, self.stop_btn, self.sleep_btn,
                   self.speed_btn):
-            b.configure(padx=4 if on else 8)
-        self.play_btn.configure(padx=10 if on else 14)
+            # v1.4.2: у кнопок-картинок Tk игнорирует padx — компактность через width
+            if getattr(b, "_vec_name", None):
+                b.configure(width=b._vec_size + (8 if on else 12))
+            else:
+                b.configure(padx=4 if on else 8)
+        if getattr(self.play_btn, "_vec_name", None):
+            self.play_btn.configure(width=self.play_btn._vec_size + (10 if on else 22))
+        else:
+            self.play_btn.configure(padx=10 if on else 14)
 
     def _apply_interface(self, key, save=True):
         """Применяет вид интерфейса (v1.3.32): три настоящие раскладки на одних
@@ -7009,10 +7212,8 @@ class LRed:
             self.meta_genre_label.pack(fill=tk.X)
         if spec["card_bio"]:
             self.meta_bio_label.pack(fill=tk.X)
-        # --- эквалайзер: frame целиком (пресет + ползунки неразделимы по месту)
-        self.eq_frame.pack_forget()
-        if spec["eq"]:
-            self.eq_frame.pack(side=tk.RIGHT, padx=(0, 8))
+        # --- эквалайзер (v1.4.2): вынесен в отдельное окно «Звук», в раскладке
+        # не участвует — прежняя ветка spec["eq"] показа/сокрытия inline-кластера удалена
         # --- пульт по видам (v1.3.33): вертикальная центровка уже задана
         # распорками внутри пульта; здесь — горизонталь ряда и плотность.
         if key == "spotify":
@@ -7029,23 +7230,10 @@ class LRed:
             self.volume_scale.configure(length=90)
             self.ctrl.configure(pady=10)
         if key == "nuclear":
-            # баннер уже окна Default: EQ и кнопки компактнее, иначе ряд
-            # «кнопки + EQ + громкость» на реальных шрифтах Windows не влезает
-            # по ширине и громкость/хвост EQ обрезались
-            self.eq_bass_scale.configure(length=45)
-            self.eq_bass_freq_scale.configure(length=45)
-            self.eq_bass_w_scale.configure(length=40)
-            self.eq_mid_scale.configure(length=45)
-            self.eq_treble_scale.configure(length=45)
-            self.eq_preset_combo.configure(width=8)
+            # v1.4.2: EQ в отдельном окне «Звук» — прежняя посадка длин
+            # «ряд кнопки+EQ+громкость влезает в баннер» больше не нужна
             self._ctrl_compact(True)
         else:
-            self.eq_bass_scale.configure(length=60)
-            self.eq_bass_freq_scale.configure(length=60)
-            self.eq_bass_w_scale.configure(length=50)
-            self.eq_mid_scale.configure(length=60)
-            self.eq_treble_scale.configure(length=60)
-            self.eq_preset_combo.configure(width=10)
             self._ctrl_compact(False)
         # --- вкладки: в Default видны, в Spotify/Nuclear навигация из сайдбара.
         # Notebook в этих видах вообще не показывается — активная страница
@@ -7500,23 +7688,9 @@ class LRed:
         self.fa_font_big = load_font(self.root, size=18, emoji=emoji_font)
         self.fa_font_small = load_font(self.root, size=11, emoji=emoji_font)
 
-        self.settings_btn.configure(text=FA["settings"], font=self.fa_font_small)
-        self.theme_btn.configure(text=FA["theme"], font=self.fa_font_small)
-        self.layout_btn.configure(text=FA["layout"], font=self.fa_font_small)
+        self._refresh_vector_icons()
         self.lang_ru_btn.configure(text=FA["flag_ru"])
         self.lang_en_btn.configure(text=FA["flag_us"])
-        self.search_btn.configure(text=FA["search"], font=self.fa_font)
-        self.prev_btn.configure(text=FA["prev"], font=self.fa_font_big)
-        self.rewind_btn.configure(text=FA["rewind"], font=self.fa_font_big)
-        self.forward_btn.configure(text=FA["forward"], font=self.fa_font_big)
-        self.next_btn.configure(text=FA["next"], font=self.fa_font_big)
-        self.stop_btn.configure(text=FA["stop"], font=self.fa_font_big)
-        self.play_btn.configure(
-            text=FA["pause"] if self.player.is_playing and not self.player.is_paused else FA["play"],
-            font=self.fa_font_big)
-        self.play_all_fav_btn.configure(text=FA["fav_play_all"], font=self.fa_font_big)
-        self.del_fav_btn.configure(text=FA["fav_del"], font=self.fa_font_big)
-        self.clear_fav_btn.configure(text=FA["fav_clear"], font=self.fa_font_big)
         # v1.3.32: навигация Spotify (иконка+текст) и рейки Nuclear (иконки)
         for _nav_key, _nav_btn in getattr(self, "sp_nav", {}).items():
             _nav_btn.configure(text=self._nav_label(_nav_key))

@@ -201,7 +201,8 @@ check("галерея: apply снял хук", len(mp._theme_ui_hooks) == hooks_
 # повторный вызов не плодит окон
 mp._open_theme_picker(); pump(0.2)
 mp._open_theme_picker(); pump(0.2)
-_tops = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+# v1.4.2: постоянное окно «Звук» — не окно галереи
+_tops = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w is not getattr(mp, "_sound_win", None)]
 check("галерея: повторное открытие — одно окно", len(_tops) == 1, str(len(_tops)))
 mp._picker_cancel(); pump(0.2)
 

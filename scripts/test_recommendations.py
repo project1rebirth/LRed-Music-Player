@@ -338,9 +338,11 @@ pump()
 check("вкладок 4 (v1.3.28 добавил Плейлисты)", mp.notebook.index("end") == 4,
       mp.notebook.index("end"))
 check("вкладка 3 подписана Рекомендации",
-      mp.notebook.tab(2, "text") == mp.t("rec_tab"), mp.notebook.tab(2, "text"))
+      mp.notebook.tab(2, "text") == mp.t("rec_tab").split(" ", 1)[-1],  # v1.4.2: без глифа
+      mp.notebook.tab(2, "text"))
 check("вкладка 4 подписана Плейлисты",
-      mp.notebook.tab(3, "text") == mp.t("pl_tab"), mp.notebook.tab(3, "text"))
+      mp.notebook.tab(3, "text") == mp.t("pl_tab").split(" ", 1)[-1],  # v1.4.2: без глифа
+      mp.notebook.tab(3, "text"))
 check("кнопка обновить есть", getattr(mp, "rec_refresh_btn", None) is not None)
 check("комбобокс жанра: все жанры + 21",
       len(mp.rec_genre_box.cget("values")) == 22,
@@ -443,7 +445,7 @@ mp._set_theme("dark")
 mp._set_lang("en")
 pump(0.3)
 check("язык en: вкладка For You",
-      mp.notebook.tab(2, "text") == mp.t("rec_tab") == "✨ For You",
+      mp.notebook.tab(2, "text") == mp.t("rec_tab").split(" ", 1)[-1] == "For You",  # v1.4.2
       mp.notebook.tab(2, "text"))
 check("язык en: жанры в en-значениях Audius",
       "Electronic" in mp.rec_genre_box.cget("values"), mp.rec_genre_box.cget("values"))
@@ -456,7 +458,7 @@ check("язык en: заголовок столбца",
 mp._set_lang("ru")
 pump(0.3)
 check("язык ru: вкладка вернулась",
-      mp.notebook.tab(2, "text") == "✨ Рекомендации", mp.notebook.tab(2, "text"))
+      mp.notebook.tab(2, "text") == "Рекомендации", mp.notebook.tab(2, "text"))  # v1.4.2
 ru_reason = mp.rec_tree.set(mp.rec_tree.get_children()[0], "reason")
 check("язык ru: строки переписаны обратно",
       ru_reason.startswith("Похоже на:"), ru_reason)

@@ -109,7 +109,8 @@ check("apply: хук снят", len(mp._theme_ui_hooks) == hooks_base, str(len(m
 theme_before2 = mp.theme_key  # к чему должна вернуться отмена этого окна
 mp._open_theme_picker(); pump(0.2)
 mp._open_theme_picker(); pump(0.2)
-wins = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+# v1.4.2: постоянное окно «Звук» — не окно галереи
+wins = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w is not getattr(mp, "_sound_win", None)]
 check("повторное открытие: одно окно", len(wins) == 1, str(len(wins)))
 # отмена возвращает тему к состоянию на момент открытия окна
 mp._theme_preview("light"); pump(0.1)

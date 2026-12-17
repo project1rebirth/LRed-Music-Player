@@ -283,7 +283,8 @@ def fake_app(config):
     )
     for name in ("_eq_values", "_eq_key", "refresh_eq_combo", "_save_eq_config",
                  "_restore_eq_config", "_on_eq_preset", "_on_eq_param", "_eq_apply_now",
-                 "_speed_apply_now", "_variants_apply_now"):
+                 "_speed_apply_now", "_variants_apply_now",
+                 "_apply_sound_btn", "_set_vec_color"):  # v1.4.2: подсветка кнопки «Звук»
         setattr(app, name, types.MethodType(getattr(M.LRed, name), app))
     app.eq_preset_combo = types.SimpleNamespace(configure=lambda **kw: None)
     return app

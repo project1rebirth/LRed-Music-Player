@@ -171,7 +171,9 @@ mp.meta_fetcher.fetch = lambda *a, **k: {
 mp.tree.selection_set(row)
 mp._show_info_from_search()
 root.update()
-tops = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+# v1.4.2: постоянное окно «Звук» не считается
+_tops_all = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+tops = [w for w in _tops_all if w is not getattr(mp, "_sound_win", None)]
 check("окно «О треке» открыто", len(tops) == 1)
 win = tops[0]
 # прокачиваем ОЧЕРЕДЬ UI до момента, пока воркер не применит метаданные
@@ -269,7 +271,8 @@ check("i18n: карточка вернулась на русский", "Альб
 # --- Настройки открываются и закрываются ---
 mp._open_settings()
 root.update()
-settings = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+settings = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)
+            and w is not getattr(mp, "_sound_win", None)]
 check("настройки открылись", len(settings) == 1)
 settings[0].destroy()
 

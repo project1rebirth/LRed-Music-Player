@@ -16,7 +16,9 @@ mp = M.LRed(root)
 mp._open_settings()
 root.update()
 
-tops = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+# v1.4.2: постоянное окно «Звук» фильтруем — ищем именно окно настроек
+tops = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)
+        and w is not getattr(mp, "_sound_win", None)]
 assert tops, "окно настроек не создано"
 win = tops[0]
 kids = win.winfo_children()
@@ -40,7 +42,8 @@ mp.yt18_enabled = True
 mp.yt_cookies = "chrome"
 mp._open_settings()
 root.update()
-tops2 = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+tops2 = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)
+         and w is not getattr(mp, "_sound_win", None)]
 win2 = tops2[-1]
 cbs = [ch for ch in win2.winfo_children() if isinstance(ch, tk.Checkbutton)]
 states = []
@@ -55,7 +58,8 @@ assert any(states), "ни один чекбокс не включён (yt18=True
 # ===== v1.3.10: секция SoundCloud с полем client_id =====
 mp._open_settings()
 root.update()
-tops3 = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
+tops3 = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)
+         and w is not getattr(mp, "_sound_win", None)]
 win3 = tops3[-1]
 texts3 = []
 entries3 = []

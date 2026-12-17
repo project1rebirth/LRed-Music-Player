@@ -382,7 +382,10 @@ mp.playlist_context = "search"
 mp.play_track(0)
 pump()
 check("play_track: idx=0", mp.current_track_idx == 0)
-check("play_track: кнопка = пауза", mp.play_btn.cget("text") == M.FA["pause"])
+# v1.4.2: play/pause — подмена ВЕКТОРНОЙ иконки (_vec_name), а не текста
+check("play_track: кнопка = пауза (векторная иконка)",
+      mp.play_btn._vec_name == "pause" and mp.play_btn.cget("text") == ""
+      and bool(mp.play_btn.cget("image")))
 check("play_track: заголовок окна", "Track 0" in root.title())
 
 # 6b. естественный конец трека -> следующий (нормальная очередь)
@@ -507,7 +510,8 @@ check("cancel: играет Track 1", mp.current_track_idx == 1)
 # 6n. stop сбрасывает и подсветку
 mp.stop()
 pump()
-check("stop: кнопка play", mp.play_btn.cget("text") == M.FA["play"])
+check("stop: кнопка play (векторная иконка)",
+      mp.play_btn._vec_name == "play" and bool(mp.play_btn.cget("image")))
 check("stop: заголовок окна сброшен", root.title() == f"LRed v{M.VERSION}")
 
 # 6o. toggle_play после stop возобновляет очередь с того же места
@@ -530,13 +534,21 @@ pump()
 tags = mp.tree.item(mp.tree.get_children()[2], "tags")
 check("подсветка: tag playing у активной строки", "playing" in tags, f"tags={tags}")
 
-# 6r. настройки: _apply_icon_mode переключает иконки
+# 6r. настройки: _apply_icon_mode. v1.4.2: кнопки — векторные PIL-иконки,
+# набор emoji/plain влияет только на юникод-глифы в дереве/меню (FA);
+# честный контракт: режим применяется без ошибок, FA реально сменился,
+# а все кнопки сохранили свои векторные иконки.
 mp.icon_mode = "plain"
 mp._apply_icon_mode()
-check("иконки: plain применился", mp.settings_btn.cget("text") == M.FA["settings"] == "⚙")
+check("иконки: plain применился (FA переключён, кнопки вектора)",
+      M.FA["settings"] == "⚙" and mp.icon_mode == "plain"
+      and str(mp.settings_btn.cget("image")) != ""
+      and str(mp.settings_btn.cget("text")) == "")
 mp.icon_mode = "emoji"
 mp._apply_icon_mode()
-check("иконки: emoji вернулся", mp.settings_btn.cget("text") == "⚙\ufe0f" and mp.search_btn.cget("text") == "🔍")
+check("иконки: emoji вернулся (FA переключён, кнопки вектора)",
+      M.FA["search"] == "🔍" and mp.icon_mode == "emoji"
+      and str(mp.search_btn.cget("image")) != "")
 
 # 6s. YouTube 18+: поля конфига + kwargs уходят в download_track
 check("yt18: поля конфига есть", hasattr(mp, "yt18_enabled") and hasattr(mp, "yt_cookies"))

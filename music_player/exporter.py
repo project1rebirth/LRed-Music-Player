@@ -20,6 +20,9 @@ import re
 import shutil
 import subprocess
 
+# v1.4.3: экспорт/пробинг ffmpeg на Windows без вылезающего окна CMD
+SUBPROC_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 from utils import log_info, log_error
 
 try:
@@ -53,7 +56,8 @@ def _probe_duration(ffmpeg, path):
     """Длительность из контейнера (парсинг stderr) — для лога/проверки."""
     try:
         r = subprocess.run([ffmpeg, "-i", str(path)], stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=20)
+                           stderr=subprocess.PIPE, timeout=20,
+                           creationflags=SUBPROC_NO_WINDOW)
         m = None
         import re as _r
         m = _r.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",
@@ -138,7 +142,8 @@ def export_track(src_path, dest_path, meta=None, cover_path=None,
                     cmd += ["-metadata", f"{k}={v}"]
             cmd += [tmp_path]
             r = subprocess.run(cmd, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=300)
+                               stderr=subprocess.PIPE, timeout=300,
+                               creationflags=SUBPROC_NO_WINDOW)
             if r.returncode != 0:
                 err = r.stderr.decode("utf-8", errors="replace")[:200]
                 log_error(f"[EXPORT] ffmpeg: {err}")
@@ -276,7 +281,8 @@ def _attach_cover_ffmpeg(ffmpeg_exe, path, cover_path):
              "-metadata:s:v", "title=Album cover",
              "-metadata:s:v", "comment=Cover (front)",
              "-disposition:v", "attached_pic", tmp],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
+            creationflags=SUBPROC_NO_WINDOW)
         if r.returncode == 0 and os.path.exists(tmp) and os.path.getsize(tmp) > 10 * 1024:
             os.replace(tmp, path)
             log_info("[EXPORT] Обложка вшита ffmpeg'ом")

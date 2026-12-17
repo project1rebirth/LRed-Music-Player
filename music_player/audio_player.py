@@ -18,8 +18,30 @@ from urllib.parse import urljoin
 from concurrent.futures import ThreadPoolExecutor
 import pygame
 from pygame import mixer
-from imageio_ffmpeg import get_ffmpeg_exe
 from utils import log_info, log_error, cleanup_cache, CANCELLED
+
+# v1.4.3: ffmpeg-бинарник резолвится лениво (первый реальный вызов), а не при
+# импорте модуля: imageio_ffmpeg держит в ОЗУ ~6 MB, которые до первого
+# воспроизведения не нужны. Дополнительно это экономит старт exe-сборки.
+_FFMPEG_LOCK = threading.Lock()
+_FFMPEG_RESOLVED = None
+
+
+def get_ffmpeg_exe():
+    """Ленивый резолвер пути к ffmpeg (совместимое имя с imageio_ffmpeg)."""
+    global _FFMPEG_RESOLVED
+    if _FFMPEG_RESOLVED is None:
+        with _FFMPEG_LOCK:
+            if _FFMPEG_RESOLVED is None:
+                from imageio_ffmpeg import get_ffmpeg_exe as _resolve
+                _FFMPEG_RESOLVED = _resolve()
+    return _FFMPEG_RESOLVED
+
+
+# v1.4.3: у дочерних ffmpeg-процессов на Windows больше НЕ вылезает окно CMD
+# (каждый subprocess.run открывал консоль — пользователь видел чёрные вспышки
+# при каждом треке/конверте). На прочих ОС флаг 0 и всё как раньше.
+SUBPROC_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 MIN_SIZE = 100 * 1024  # 30-сек превью (iTunes/Deezer) весят 200-950 KB — порог в 1 MB отбраковывал их легально!
 CHUNK_SIZE = 4 * 1024 * 1024
@@ -109,7 +131,8 @@ class AudioPlayer:
         self.eq_bass_width = 80
         self.eq_mid_gain = 0.0
         self.eq_treble_gain = 2.0
-        self._ffmpeg = get_ffmpeg_exe()
+        self._ffmpeg = None  # v1.4.3: лениво через _ffmpeg_exe()
+
         # Поколение воспроизведения: растёт на каждый play_file/play_url.
         # Старый поток прогресса не должен вызывать on_track_end, если уже
         # начали играть другой трек (гонка «конец трека + ручной клик»).
@@ -167,12 +190,13 @@ class AudioPlayer:
 
     def _run_ffmpeg_af(self, input_path, output_path, af, timeout=90):
         cmd = [
-            self._ffmpeg, "-y", "-i", input_path,
+            self.ffmpeg_exe(), "-y", "-i", input_path,
             "-af", af,
             "-vn", "-ar", "44100", "-ac", "2", "-b:a", "192k",
             output_path
         ]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=timeout, creationflags=SUBPROC_NO_WINDOW)
         return result
 
     def apply_eq(self, input_path):
@@ -255,8 +279,9 @@ class AudioPlayer:
         """Реальный sample rate входа (asetrate считает от него). None — не узнали."""
         try:
             result = subprocess.run(
-                [self._ffmpeg, "-i", str(path)],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20
+                [self.ffmpeg_exe(), "-i", str(path)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
+                creationflags=SUBPROC_NO_WINDOW
             )
             m = re.search(r"(\d{3,6})\s*Hz",
                           result.stderr.decode("utf-8", errors="replace"))
@@ -360,9 +385,10 @@ class AudioPlayer:
             return output_path
         try:
             log_info(f"[CONVERT] {os.path.basename(input_path)} -> MP3")
-            cmd = [self._ffmpeg, "-y", "-i", input_path, "-vn",
+            cmd = [self.ffmpeg_exe(), "-y", "-i", input_path, "-vn",
                    "-ar", "44100", "-ac", "2", "-b:a", "192k", output_path]
-            result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    timeout=120, creationflags=SUBPROC_NO_WINDOW)
             if result.returncode != 0:
                 err = result.stderr.decode("utf-8", errors="replace")[:200]
                 log_error(f"[CONVERT] ffmpeg ошибка: {err}")
@@ -421,14 +447,24 @@ class AudioPlayer:
             log_error(f"[PLAY] Конвертированный файл тоже не загрузился: {e}")
             return False
 
+    def ffmpeg_exe(self):
+        """Путь к ffmpeg (ленивый резолв при первом вызове, v1.4.3).
+        Явно подставленный self._ffmpeg (тесты/кастомная сборка) уважается."""
+        if self._ffmpeg:
+            return self._ffmpeg
+        exe = get_ffmpeg_exe()
+        self._ffmpeg = exe
+        return exe
+
     def _probe_duration_ffmpeg(self, path):
         """Точная длительность из контейнера через ffmpeg (без перекодирования):
         парсит 'Duration: 00:03:20.36' из stderr. Работает для m4a/aac/webm/ogg,
         которые mixer.Sound не умеет."""
         try:
             result = subprocess.run(
-                [self._ffmpeg, "-i", str(path)],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20
+                [self.ffmpeg_exe(), "-i", str(path)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
+                creationflags=SUBPROC_NO_WINDOW
             )
             m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",
                           result.stderr.decode("utf-8", errors="replace"))

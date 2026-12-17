@@ -383,9 +383,14 @@ for icon in ("home", "library", "playlist", "queue", "layout"):
           and M.build_icons("plain")[icon] != M.build_icons("emoji")[icon])
 mp._apply_icon_mode()
 root.update()
+# v1.4.3: рейка Nuclear — векторные иконки (image вместо юникод-глифа),
+# сайдбар Spotify остался текстовым (иконка+подпись)
 check("_apply_icon_mode не теряет пункты навигации",
       all(str(b.cget("text")) != "" for b in mp.sp_nav.values())
-      and all(str(b.cget("text")) != "" for b in mp.nu_nav.values()))
+      and all(str(b.cget("image")) != "" and str(b.cget("text")) == ""
+              for b in mp.nu_nav.values())
+      and all(getattr(b, "_vec_name", "") in ("home", "search", "library", "playlist")
+              for b in mp.nu_nav.values()))
 check("_apply_icon_mode не теряет кнопку вида (векторная иконка на месте)",
       str(mp.layout_btn.cget("image")) != "" and str(mp.layout_btn.cget("text")) == "")
 

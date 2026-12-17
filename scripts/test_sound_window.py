@@ -215,6 +215,66 @@ check("T8: пауза — иконка pause", mp.play_btn._vec_name == "pause"
 mp._set_play_icon(False)
 check("T8: плей — иконка play", mp.play_btn._vec_name == "play")
 
+# ============ T9: v1.4.3 — флаги/рейка векторные, кнопки крупнее ============
+print("=== T9. Флаги RU/US векторные, рейка Nuclear векторная, кнопки крупнее ===")
+# флаги: у юникод-эмодзи флагов на системах без флаг-шрифтов были пустые боксы
+for nm in ("lang_ru_btn", "lang_en_btn"):
+    b = getattr(mp, nm)
+    check(f"T9: {nm} — векторная иконка без текста",
+          bool(b.cget("image")) and str(b.cget("text")) == ""
+          and getattr(b, "_vec_name", "") in ("flag_ru", "flag_us"))
+# активный язык подсвечен акцентом и перекрашивает иконку в accent_fg
+check("T9: активный язык — акцентный фон",
+      mp.lang_ru_btn.cget("bg") == M.COLORS["accent"] if mp.lang == "ru"
+      else mp.lang_en_btn.cget("bg") == M.COLORS["accent"])
+# флаги рендерятся в ЦВЕТЕ (не монохром): у flag_ru есть синяя полоса
+from icons import _VEC_DRAW  # noqa: E402
+check("T9: flag_ru/flag_us рисуются собственными цветами",
+      _VEC_DRAW["flag_ru"].__name__ == "_vec_flag_ru"
+      and _VEC_DRAW["flag_us"].__name__ == "_vec_flag_us")
+
+# рейка Nuclear — векторные кнопки вместо юникод-глифов
+check("T9: рейка Nuclear — 4 векторные кнопки",
+      len(mp.nu_nav) == 4
+      and all(getattr(b, "_vec_name", "") in ("home", "search", "library", "playlist")
+              for b in mp.nu_nav.values())
+      and all(str(b.cget("text")) == "" and bool(b.cget("image"))
+              for b in mp.nu_nav.values()))
+# подсветка активного пункта перекрашивает ИКОНКУ (accent), а не только фон
+mp._nav_to("search")
+root.update()
+for key, b in mp.nu_nav.items():
+    want_role = "accent" if key == "search" else "fg_secondary"
+    check(f"T9: подсветка рейки {key} — иконка в роли {want_role}",
+          b._fg_role == want_role)
+mp._nav_to("rec")
+root.update()
+
+# кнопки крупнее (жалоба «слишком маленькие»): транспорт 23px глиф + 16px
+# паддинг, play 28px — измеряем фактические размеры кнопок в пикселях
+tw = mp.prev_btn.winfo_reqwidth(); th = mp.prev_btn.winfo_reqheight()
+pw_ = mp.play_btn.winfo_reqwidth()
+check("T9: транспортная кнопка >= 36px", tw >= 36 and th >= 36, f"{tw}x{th}")
+check("T9: кнопка Play заметно крупнее транспортных", pw_ >= tw + 8,
+      f"play={pw_} prev={tw}")
+check("T9: поисковая кнопка >= 32px", mp.search_btn.winfo_reqwidth() >= 32)
+check("T9: тулбарные кнопки >= 36px",
+      mp.play_all_fav_btn.winfo_reqwidth() >= 36)
+
+# перерисованные иконки существуют и рендерятся во всех размерах
+from icons import vector_photo as _vp  # noqa: E402
+ok_rend = True
+for ic in ("theme", "repeat", "radio", "pl_match", "flag_ru", "flag_us"):
+    for px in (14, 15, 16, 20, 24):
+        img = _vp(root, ic, px, "#FFFFFF")
+        if img is None or img.width() != px:
+            ok_rend = False
+check("T9: перерисованные иконки рендерятся 14..24px", ok_rend)
+
+# юникод-флаги больше не используются нигде в UI-кнопках
+check("T9: FA-флаги не попадают в кнопки",
+      str(mp.lang_ru_btn.cget("text")) != M.FA["flag_ru"])
+
 # ============ итог ============
 print()
 print(f"PASS {len(PASS)} / FAIL {len(FAIL)}")

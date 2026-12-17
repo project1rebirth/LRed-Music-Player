@@ -257,10 +257,16 @@ def _vec_search(d, col):
 
 
 def _vec_theme(d, col):
-    _arc(d, 12, 12, 8, -35, 268, 2.1, col)
-    _dot(d, 9.6, 10.0, 1.35, col)
-    _dot(d, 13.6, 9.2, 1.35, col)
-    _dot(d, 9.9, 14.0, 1.35, col)
+    # v1.4.3: контраст-круг (полкруга залито) — универсальный символ
+    # «оформления/темы». Прежний «палитра-смайлик» из дуги и трёх точек
+    # на 19px читался как часы — пользователь назвал его «не соответствует».
+    _ring(d, 12, 12, 8.0, 2.1, col)
+    _pieslice(d, 12, 12, 8.0, -90, 90, col)
+
+
+def _pieslice(d, x, y, r, a0, a1, col):
+    d.pieslice([(x - r) * _VEC_K, (y - r) * _VEC_K, (x + r) * _VEC_K, (y + r) * _VEC_K],
+               start=a0, end=a1, fill=col)
 
 
 def _vec_lyrics(d, col):
@@ -285,10 +291,14 @@ def _vec_rec_refresh(d, col):
 
 
 def _vec_repeat(d, col):
-    _arc(d, 12, 8.8, 5.0, 180, 360, 2.2, col)
-    _arc(d, 12, 15.2, 5.0, 0, 180, 2.2, col)
-    _poly(d, [(15.2, 3.0), (19.2, 5.2), (15.4, 7.4)], col)
-    _poly(d, [(8.8, 16.6), (4.8, 18.8), (8.6, 21.0)], col)
+    # v1.4.3: классическая петля повторения (Material «repeat»): верхняя
+    # линия со стрелкой вправо, нижняя со стрелкой влево. Прежние две дуги
+    # с крошечными стрелками на 19px сливались в нечитаемую «шестёрку»,
+    # которую путали со stop/clear.
+    _ln(d, [(5.0, 7.8), (18.6, 7.8)], 2.2, col)
+    _poly(d, [(15.8, 4.2), (20.6, 7.8), (15.8, 11.4)], col)
+    _ln(d, [(19.0, 16.2), (5.4, 16.2)], 2.2, col)
+    _poly(d, [(8.2, 12.6), (3.4, 16.2), (8.2, 19.8)], col)
 
 
 def _vec_shuffle(d, col):
@@ -355,15 +365,26 @@ def _vec_pl_export(d, col):
 
 
 def _vec_pl_match(d, col):
-    _ring(d, 12, 12, 8.4, 2.0, col)
-    _ring(d, 12, 12, 4.6, 1.8, col)
-    _dot(d, 12, 12, 1.7, col)
+    # v1.4.3: прицел (кольцо + точка + риски) — читается как «подбор/поиск
+    # совпадений» и больше не сливается с fav_clear (кольцо с крестом):
+    # в тулбаре Nuclear они стояли рядом как два одинаковых ⊗.
+    _ring(d, 12, 12, 6.8, 2.0, col)
+    _dot(d, 12, 12, 1.9, col)
+    _ln(d, [(12, 2.6), (12, 6.2)], 2.0, col)
+    _ln(d, [(12, 17.8), (12, 21.4)], 2.0, col)
+    _ln(d, [(2.6, 12), (6.2, 12)], 2.0, col)
+    _ln(d, [(17.8, 12), (21.4, 12)], 2.0, col)
 
 
 def _vec_radio(d, col):
-    _dot(d, 12, 12.8, 2.1, col)
-    _arc(d, 12, 12.8, 4.9, 205, 335, 2.0, col)
-    _arc(d, 12, 12.8, 8.3, 205, 335, 2.0, col)
+    # v1.4.3: «вещание» — точка-антенна с волнами В ОБЕ стороны (как Wi-Fi
+    # на боку). Прежние полудуги над точкой на 14px выглядели вопросительным
+    # знаком в заголовке колонки источников.
+    _dot(d, 12, 12, 2.3, col)
+    _arc(d, 12, 12, 5.4, 150, 210, 2.1, col)
+    _arc(d, 12, 12, 5.4, -30, 30, 2.1, col)
+    _arc(d, 12, 12, 8.6, 150, 210, 2.1, col)
+    _arc(d, 12, 12, 8.6, -30, 30, 2.1, col)
 
 
 def _vec_save_disk(d, col):
@@ -425,6 +446,49 @@ def _vec_clock(d, col):
     _ln(d, [(12, 12.2), (16.0, 14.4)], 2.0, col)
 
 
+# ------------------------------------------------------------------
+# v1.4.3: векторные флаги языков — последние юникод-эмодзи в UI.
+# На системах без флаг-шрифтов кнопки RU/US были пустыми боксами
+# (скриншот под Xvfb: два цветных прямоугольника без содержимого).
+# Рисуются в собственных цветах независимо от параметра col.
+# ------------------------------------------------------------------
+_RU_WHITE = (242, 242, 242, 255)
+_RU_BLUE = (45, 90, 190, 255)
+_RU_RED = (210, 55, 60, 255)
+_US_RED = (190, 60, 60, 255)
+_US_BLUE = (50, 75, 165, 255)
+
+
+def _flag_frame(d, col):
+    d.rounded_rectangle([3.4 * _VEC_K, 4.6 * _VEC_K, 20.6 * _VEC_K, 19.4 * _VEC_K],
+                        radius=1.6 * _VEC_K, fill=_RU_WHITE)
+    d.rounded_rectangle([3.4 * _VEC_K, 4.6 * _VEC_K, 20.6 * _VEC_K, 19.4 * _VEC_K],
+                        radius=1.6 * _VEC_K, outline=col, width=max(1, round(1.6 * _VEC_K)))
+
+
+def _vec_flag_ru(d, col):
+    _flag_frame(d, col)
+    d.rectangle([3.4 * _VEC_K, 9.5 * _VEC_K, 20.6 * _VEC_K, 13.6 * _VEC_K], fill=_RU_BLUE)
+    d.rectangle([3.4 * _VEC_K, 13.6 * _VEC_K, 20.6 * _VEC_K, 19.4 * _VEC_K], fill=_RU_RED)
+    # тонкая рамка поверх полос, чтобы флаг не сливался с кнопкой
+    d.rounded_rectangle([3.4 * _VEC_K, 4.6 * _VEC_K, 20.6 * _VEC_K, 19.4 * _VEC_K],
+                        radius=1.6 * _VEC_K, outline=col, width=max(1, round(1.6 * _VEC_K)))
+
+
+def _vec_flag_us(d, col):
+    _flag_frame(d, col)
+    for i in range(4):
+        y0 = 4.6 + i * 3.7
+        d.rectangle([3.4 * _VEC_K, (y0 + 1.85) * _VEC_K, 20.6 * _VEC_K, (y0 + 3.7) * _VEC_K],
+                    fill=_US_RED)
+    d.rectangle([3.4 * _VEC_K, 4.6 * _VEC_K, 12.4 * _VEC_K, 12.0 * _VEC_K], fill=_US_BLUE)
+    for iy in range(2):
+        for ix in range(3):
+            _dot(d, 5.4 + ix * 2.6, 6.5 + iy * 2.6, 0.65, _RU_WHITE)
+    d.rounded_rectangle([3.4 * _VEC_K, 4.6 * _VEC_K, 20.6 * _VEC_K, 19.4 * _VEC_K],
+                        radius=1.6 * _VEC_K, outline=col, width=max(1, round(1.6 * _VEC_K)))
+
+
 _VEC_DRAW = {
     "settings": _vec_settings, "play": _vec_play, "pause": _vec_pause,
     "stop": _vec_stop, "prev": _vec_prev, "next": _vec_next,
@@ -439,8 +503,11 @@ _VEC_DRAW = {
     "save_disk": _vec_save_disk, "home": _vec_home,
     "library": _vec_library, "playlist": _vec_playlist,
     "speed": _vec_speed, "heart": _vec_heart, "star": _vec_star,
-    "clock": _vec_clock,
+    "clock": _vec_clock, "flag_ru": _vec_flag_ru, "flag_us": _vec_flag_us,
 }
+
+
+_VEC_CACHE_MAX = 400   # v1.4.3: ОЗУ-капа (темы x имена x размеры x цвета)
 
 
 def vector_photo(root, name, px=16, color="#FFFFFF"):
@@ -461,5 +528,14 @@ def vector_photo(root, name, px=16, color="#FFFFFF"):
         fn(d, color)
     im = im.resize((int(px), int(px)), _Img.LANCZOS)
     img = _ITk.PhotoImage(im, master=root)
+    # v1.4.3: капа кэша иконок — смена тем/языков не должна копить мёртвые
+    # PhotoImage. Самые старые записи вытесняются (активные пересоздаются
+    # дёшево при первом обращении).
+    if len(_VEC_CACHE) >= _VEC_CACHE_MAX:
+        try:
+            for k in list(_VEC_CACHE)[: len(_VEC_CACHE) - _VEC_CACHE_MAX + 1]:
+                _VEC_CACHE.pop(k, None)
+        except Exception:
+            pass
     _VEC_CACHE[key] = img
     return img

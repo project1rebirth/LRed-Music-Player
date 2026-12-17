@@ -198,10 +198,6 @@ SEARCH_CACHE_MAX = 32
 # ниже которого дополняем поиском по артисту
 RADIO_SIZE = 25
 RADIO_MIN_FILL = 8
-# v1.4.0: предзагрузка следующего трека — за сколько секунд до конца
-# текущего начинать качать (config.queue.prefetch_sec, 0 = выключено)
-PREFETCH_DEFAULT_SEC = 18
-PREFETCH_WAIT_CAP = 240   # потолок ожидания предзагрузки при клике на трек (сек)
 
 # Максимум fallback-попыток по умолчанию (защита от бесконечного переключения).
 # Настраивается в шестерёнке (⚙) и хранится в config.json -> queue.fallback_limit
@@ -489,8 +485,6 @@ I18N = {
         "radio_filled": "Радио: {} треков в очереди",
         "radio_empty": "Радио: похожих не нашлось",
         # ===== ПРЕДЗАГРУЗКА (v1.4.0) =====
-        "prefetched": "Следующий трек предзагружен",
-        "prefetch_fail": "Предзагрузка не удалась — трек скачается в своё время",
         # ===== ГЛАВЫ (v1.4.0) =====
         "chapters_fetched": "Главы: {}",
         # ===== ЭКСПОРТ (v1.4.0) =====
@@ -768,8 +762,6 @@ I18N = {
         "radio_filled": "Radio: {} tracks queued",
         "radio_empty": "Radio: no similar tracks found",
         # ===== PRE-FETCH (v1.4.0) =====
-        "prefetched": "Next track pre-loaded",
-        "prefetch_fail": "Pre-fetch failed — track will download on time",
         # ===== CHAPTERS (v1.4.0) =====
         "chapters_fetched": "Chapters: {}",
         # ===== EXPORT (v1.4.0) =====
@@ -1174,16 +1166,6 @@ class LRed:
         self._chapters = {}
         self._chapters_seq = 0
         self._chapter_label_text = ""
-        # v1.4.0: умная предзагрузка следующего трека. _pf_gen растёт при
-        # старте трека, НЕ совпадающего с предзагружаемым, — фоновой скачке
-        # сигнал отмены; _pf_active_key/_pf_done_key защищают от повторов.
-        self._pf_lock = threading.Lock()
-        self._pf_thread = None
-        self._pf_active_key = None
-        self._pf_done_key = None
-        self._pf_gen = 0
-        self._pf_status = None
-        self._pf_event = threading.Event()
         # v1.4.0: трек под курсором контекстного меню (радио/экспорт)
         self._ctx_last_track = None
         # Сдвиг текста песни (калибровка ± из шапки панели), мс — глобальный,
@@ -1640,41 +1622,38 @@ class LRed:
         lang_bar.pack(fill=tk.X)
 
         self.settings_btn = self._make_fa_btn(lang_bar, "", self._open_settings,
-                                              icon="settings", isize=15, padx=7, pady=4)
+                                              icon="settings", isize=17, padx=8, pady=5)
         self.settings_btn.pack(side=tk.LEFT)
         self._add_tooltip(self.settings_btn, "tooltip_settings")
 
         # Быстрая смена темы — 🎨 открывает галерею карточек с предпросмотром (Ctrl+T — по кругу)
         self.theme_btn = self._make_fa_btn(lang_bar, "", self._open_theme_picker,
-                                           icon="theme", isize=15, padx=7, pady=4)
+                                           icon="theme", isize=17, padx=8, pady=5)
         self.theme_btn.pack(side=tk.LEFT, padx=(6, 0))
         self._add_tooltip(self.theme_btn, "tooltip_theme")
 
         # Текст песни — 🎤 открывает панель с синхронизированными строками (Ctrl+L)
         self.lyrics_btn = self._make_fa_btn(lang_bar, "", self._toggle_lyrics,
-                                            icon="lyrics", isize=15, padx=7, pady=4)
+                                            icon="lyrics", isize=17, padx=8, pady=5)
         self.lyrics_btn.pack(side=tk.LEFT, padx=(6, 0))
         self._add_tooltip(self.lyrics_btn, "tooltip_lyrics")
 
         # Режим интерфейса — 🖼 меню выбора (классический/компактный/мини-плеер, v1.3.31)
         self.layout_btn = self._make_fa_btn(lang_bar, "", self._open_layout_menu,
-                                            icon="layout", isize=15, padx=7, pady=4)
+                                            icon="layout", isize=17, padx=8, pady=5)
         self.layout_btn.pack(side=tk.LEFT, padx=(6, 0))
         self._add_tooltip(self.layout_btn, "tooltip_layout")
 
-        self.lang_ru_btn = tk.Button(lang_bar, text=FA["flag_ru"], bg=COLORS["bg_tertiary"],
-                                     fg=COLORS["fg"], relief=tk.FLAT, font=(self.ui_family, 14),
-                                     cursor="hand2", width=3, command=lambda: self._set_lang("ru"))
+        # v1.4.3: флаги — векторные PIL-иконки (последние юникод-эмодзи ушли:
+        # без флаг-шрифтов кнопки были пустыми боксами). Активный язык
+        # подсвечивается фоном кнопки, состояние читается в _update_lang_buttons.
+        self.lang_ru_btn = self._make_fa_btn(lang_bar, "", lambda: self._set_lang("ru"),
+                                             icon="flag_ru", isize=18, padx=9, pady=5)
         self.lang_ru_btn.pack(side=tk.RIGHT, padx=(4, 0))
-        self.lang_ru_btn.bind("<Enter>", lambda e: self.lang_ru_btn.configure(bg=COLORS["hover"]))
-        self.lang_ru_btn.bind("<Leave>", lambda e: self._update_lang_buttons())
 
-        self.lang_en_btn = tk.Button(lang_bar, text=FA["flag_us"], bg=COLORS["bg_tertiary"],
-                                     fg=COLORS["fg"], relief=tk.FLAT, font=(self.ui_family, 14),
-                                     cursor="hand2", width=3, command=lambda: self._set_lang("en"))
+        self.lang_en_btn = self._make_fa_btn(lang_bar, "", lambda: self._set_lang("en"),
+                                             icon="flag_us", isize=18, padx=9, pady=5)
         self.lang_en_btn.pack(side=tk.RIGHT, padx=(0, 4))
-        self.lang_en_btn.bind("<Enter>", lambda e: self.lang_en_btn.configure(bg=COLORS["hover"]))
-        self.lang_en_btn.bind("<Leave>", lambda e: self._update_lang_buttons())
 
         self._update_lang_buttons()
 
@@ -1737,7 +1716,7 @@ class LRed:
         self.search_entry.bind("<FocusIn>", lambda e: self._on_search_focus(True))
         self.search_entry.bind("<FocusOut>", lambda e: self._on_search_focus(False))
 
-        self.search_btn = self._make_fa_btn(top, "", self.do_search, icon="search", isize=16, padx=7, pady=4)
+        self.search_btn = self._make_fa_btn(top, "", self.do_search, icon="search", isize=18, padx=8, pady=5)
         self.search_btn.pack(side=tk.LEFT, padx=(8, 0))
 
         list_frame = self._reg(tk.Frame(search_tab, bg=COLORS["bg_secondary"]), bg="bg_secondary")
@@ -1787,17 +1766,17 @@ class LRed:
         fav_top.pack(fill=tk.X)
 
         self.play_all_fav_btn = self._make_fa_btn(fav_top, "", self.play_all_favorites,
-                                                  icon="fav_play_all", isize=17, padx=8, pady=4)
+                                                  icon="fav_play_all", isize=20, padx=9, pady=6)
         self.play_all_fav_btn.pack(side=tk.LEFT, padx=(0, 6))
         self._add_tooltip(self.play_all_fav_btn, "tooltip_play_all")
 
         self.del_fav_btn = self._make_fa_btn(fav_top, "", self.remove_selected_favorite,
-                                             icon="fav_del", isize=17, padx=8, pady=4)
+                                             icon="fav_del", isize=20, padx=9, pady=6)
         self.del_fav_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.del_fav_btn, "tooltip_del")
 
         self.clear_fav_btn = self._make_fa_btn(fav_top, "", self.clear_favorites,
-                                               icon="fav_clear", isize=17, padx=8, pady=4)
+                                               icon="fav_clear", isize=20, padx=9, pady=6)
         self.clear_fav_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.clear_fav_btn, "tooltip_clear")
 
@@ -1847,7 +1826,7 @@ class LRed:
 
         self.rec_refresh_btn = self._make_fa_btn(rec_top, "",
                                                  self._refresh_feed_manual,
-                                                 icon="rec_refresh", isize=17, padx=8, pady=4)
+                                                 icon="rec_refresh", isize=20, padx=9, pady=6)
         self.rec_refresh_btn.pack(side=tk.LEFT, padx=(0, 10))
         self._add_tooltip(self.rec_refresh_btn, "tooltip_rec_refresh")
 
@@ -1926,22 +1905,22 @@ class LRed:
         pl_top.pack(fill=tk.X)
 
         self.pl_import_btn = self._make_fa_btn(pl_top, "", self._open_pl_import_dialog,
-                                               icon="pl_import", isize=17, padx=8, pady=4)
+                                               icon="pl_import", isize=20, padx=9, pady=6)
         self.pl_import_btn.pack(side=tk.LEFT, padx=(0, 6))
         self._add_tooltip(self.pl_import_btn, "tooltip_pl_import")
 
         self.pl_play_btn = self._make_fa_btn(pl_top, "", self.play_selected_playlist,
-                                             icon="fav_play_all", isize=17, padx=8, pady=4)
+                                             icon="fav_play_all", isize=20, padx=9, pady=6)
         self.pl_play_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.pl_play_btn, "tooltip_pl_play")
 
         self.pl_match_btn = self._make_fa_btn(pl_top, "", self._pl_toggle_match,
-                                              icon="pl_match", isize=17, padx=8, pady=4)
+                                              icon="pl_match", isize=20, padx=9, pady=6)
         self.pl_match_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.pl_match_btn, "tooltip_pl_match")
 
         self.pl_del_btn = self._make_fa_btn(pl_top, "", self._pl_delete_selected,
-                                            icon="fav_del", isize=17, padx=8, pady=4)
+                                            icon="fav_del", isize=20, padx=9, pady=6)
         self.pl_del_btn.pack(side=tk.LEFT, padx=6)
         self._add_tooltip(self.pl_del_btn, "tooltip_pl_delete")
 
@@ -2113,37 +2092,37 @@ class LRed:
         self._spacer_bot = self._reg(tk.Frame(right, bg=COLORS["bg"]), bg="bg")
         self._spacer_bot.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        self.prev_btn = self._make_fa_btn(btn_row, "", self.play_prev, icon="prev", isize=19, padx=6, pady=6)
+        self.prev_btn = self._make_fa_btn(btn_row, "", self.play_prev, icon="prev", isize=23, padx=8, pady=8)
         self.prev_btn.pack(side=tk.LEFT, padx=(0, 4))
-        self.rewind_btn = self._make_fa_btn(btn_row, "", self.seek_back, icon="rewind", isize=19, padx=6, pady=6)
+        self.rewind_btn = self._make_fa_btn(btn_row, "", self.seek_back, icon="rewind", isize=23, padx=8, pady=8)
         self.rewind_btn.pack(side=tk.LEFT, padx=4)
-        self.play_btn = self._make_fa_btn(btn_row, "", self.toggle_play, icon="play", isize=22, padx=11,
-                                          pady=6, accent=True)
+        self.play_btn = self._make_fa_btn(btn_row, "", self.toggle_play, icon="play", isize=28, padx=12,
+                                          pady=8, accent=True)
         self.play_btn.pack(side=tk.LEFT, padx=6)
-        self.forward_btn = self._make_fa_btn(btn_row, "", self.seek_forward, icon="forward", isize=19, padx=6, pady=6)
+        self.forward_btn = self._make_fa_btn(btn_row, "", self.seek_forward, icon="forward", isize=23, padx=8, pady=8)
         self.forward_btn.pack(side=tk.LEFT, padx=4)
-        self.next_btn = self._make_fa_btn(btn_row, "", self.play_next, icon="next", isize=19, padx=6, pady=6)
+        self.next_btn = self._make_fa_btn(btn_row, "", self.play_next, icon="next", isize=23, padx=8, pady=8)
         self.next_btn.pack(side=tk.LEFT, padx=4)
         # 🔁 повтор текущего трека (v1.3.23): переключатель, активное состояние
         # подсвечено акцентом темы, перекраска на лету через _theme_ui_hooks
-        self.repeat_btn = self._make_fa_btn(btn_row, "", self._toggle_repeat, icon="repeat", isize=19, padx=6, pady=6)
+        self.repeat_btn = self._make_fa_btn(btn_row, "", self._toggle_repeat, icon="repeat", isize=23, padx=8, pady=8)
         self.repeat_btn.pack(side=tk.LEFT, padx=4)
         self._add_tooltip(self.repeat_btn, "repeat_one")
         self._theme_ui_hooks.append(self._apply_repeat_btn)
         self._apply_repeat_btn()
         # 🔀 перемешивание очереди (v1.3.29): подсветка активного состояния
         # — по образцу 🔁 (хук перекрашивает кнопку при смене темы)
-        self.shuffle_btn = self._make_fa_btn(btn_row, "", self._toggle_shuffle, icon="shuffle", isize=19, padx=6, pady=6)
+        self.shuffle_btn = self._make_fa_btn(btn_row, "", self._toggle_shuffle, icon="shuffle", isize=23, padx=8, pady=8)
         self.shuffle_btn.pack(side=tk.LEFT, padx=4)
         self._add_tooltip(self.shuffle_btn, "tooltip_shuffle")
         self._theme_ui_hooks.append(self._apply_shuffle_btn)
         self._apply_shuffle_btn()
-        self.stop_btn = self._make_fa_btn(btn_row, "", self.stop, icon="stop", isize=19, padx=6, pady=6)
+        self.stop_btn = self._make_fa_btn(btn_row, "", self.stop, icon="stop", isize=23, padx=8, pady=8)
         self.stop_btn.pack(side=tk.LEFT, padx=(4, 0))
         # ⏱ таймер сна (v1.3.29): кнопка открывает меню выбора; рядом живёт
         # подпись с обратным отсчётом — статус-бар постоянно перезаписывается
         # другими сообщениями, а эта метка всегда на виду и не спорит ни с кем.
-        self.sleep_btn = self._make_fa_btn(btn_row, "", self._open_sleep_dialog, icon="sleep", isize=19, padx=6, pady=6)
+        self.sleep_btn = self._make_fa_btn(btn_row, "", self._open_sleep_dialog, icon="sleep", isize=23, padx=8, pady=8)
         self.sleep_btn.pack(side=tk.LEFT, padx=(8, 0))
         self._add_tooltip(self.sleep_btn, "tooltip_sleep")
         self.sleep_label = self._reg(tk.Label(btn_row, text="", bg=COLORS["bg"], fg=COLORS["accent"],
@@ -2152,7 +2131,7 @@ class LRed:
         # v1.4.2: одна кнопка «Звук» — отдельное окно с эквалайзером и
         # скоростью/тоном (Nightcore / Slowed+Reverb). Inline-ползунки EQ
         # больше не толкаются в транспортный ряд — там было тесно и messy.
-        self.sound_btn = self._make_fa_btn(btn_row, "", self._open_sound_dialog, icon="eq", isize=19, padx=6, pady=6)
+        self.sound_btn = self._make_fa_btn(btn_row, "", self._open_sound_dialog, icon="eq", isize=23, padx=8, pady=8)
         self.sound_btn.pack(side=tk.LEFT, padx=(8, 0))
         self.speed_btn = self.sound_btn  # совместимость со старыми скриптами/тестами
         self._add_tooltip(self.sound_btn, "tooltip_sound")
@@ -2170,7 +2149,7 @@ class LRed:
                                      variable=self.volume_var, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
                                      highlightthickness=0, troughcolor=COLORS["bg_tertiary"],
                                      activebackground=COLORS["accent"], showvalue=False,
-                                     length=90, sliderlength=14, width=14, command=self._on_volume_change,
+                                     length=110, sliderlength=16, width=16, command=self._on_volume_change,
                                      bd=0),
                                      bg="bg", fg="fg_secondary", troughcolor="bg_tertiary", activebackground="accent")
         self.volume_scale.pack(side=tk.LEFT, padx=(6, 0))
@@ -2373,7 +2352,7 @@ class LRed:
             if key in self._tab_imgs:
                 try:
                     self.notebook.tab(frame, image=vector_photo(
-                        self.root, self._tab_icons[key], 14, COLORS["fg"]))
+                        self.root, self._tab_icons[key], 16, COLORS["fg"]))
                 except (tk.TclError, KeyError):
                     pass
         self._apply_sound_btn()
@@ -2381,7 +2360,7 @@ class LRed:
     def _vec_heading(self, tree, col, icon):
         """Заголовок колонки таблицы векторной иконкой вместо юникод-глифа
         (⏱/📡/♥ — тофу на системах без нужных шрифтов)."""
-        img = vector_photo(self.root, icon, 14, COLORS["fg_secondary"])
+        img = vector_photo(self.root, icon, 15, COLORS["fg_secondary"])
         tree.heading(col, image=img, text="")
         store = getattr(tree, "_vec_head_imgs", None)
         if store is None:
@@ -2400,7 +2379,7 @@ class LRed:
         (глиф заменяет векторная иконка слева)."""
         txt = self.t(key + "_tab")
         txt = txt.split(" ", 1)[1] if " " in txt else txt
-        img = vector_photo(self.root, self._tab_icons[key], 14, COLORS["fg"])
+        img = vector_photo(self.root, self._tab_icons[key], 16, COLORS["fg"])
         self._tab_imgs[key] = img
         return {"text": txt, "image": img, "compound": "left"}
 
@@ -2522,13 +2501,23 @@ class LRed:
         self._show_tooltip_at(text, tree.winfo_pointerx() + 14, tree.winfo_pointery() + 16)
 
     def _update_lang_buttons(self):
-        active_fg = COLORS["accent_fg"]
-        if self.lang == "ru":
-            self.lang_ru_btn.configure(bg=COLORS["accent"], fg=active_fg)
-            self.lang_en_btn.configure(bg=COLORS["bg_tertiary"], fg=COLORS["fg"])
-        else:
-            self.lang_en_btn.configure(bg=COLORS["accent"], fg=active_fg)
-            self.lang_ru_btn.configure(bg=COLORS["bg_tertiary"], fg=COLORS["fg"])
+        # v1.4.3: флаги — векторные кнопки; активный язык = акцентный фон
+        # (рест-роль тоже меняем, иначе ховер вернёт прежний цвет).
+        for btn, active in ((self.lang_ru_btn, self.lang == "ru"),
+                            (self.lang_en_btn, self.lang == "en")):
+            if active:
+                role, rest, hov = "accent_fg", "accent", "accent_hover"
+                btn.configure(bg=COLORS["accent"])
+            else:
+                role, rest, hov = "fg", "bg_tertiary", "hover"
+                btn.configure(bg=COLORS["bg_tertiary"])
+            btn._fg_role, btn._rest_role, btn._hover_role = role, rest, hov
+            try:
+                img = vector_photo(self.root, btn._vec_name, btn._vec_size, COLORS[role])
+                btn.configure(image=img)
+                btn._vec_img = img
+            except Exception:
+                pass
 
     def _set_lang(self, lang):
         if self.lang == lang:
@@ -4354,18 +4343,6 @@ class LRed:
         клик по другому треку во время загрузки отрабатывает мгновенно."""
         self._play_seq += 1
         seq = self._play_seq
-        # v1.4.0: предзагрузка. Клик по ДРУГОМУ треку отменяет фоновую скачку
-        # (_pf_gen растёт -> cancel_check), клик по предзагружаемому — даёт
-        # ей докачаться (_wait_prefetch в воркере дождётся файл мгновенно).
-        _pf_track = self.current_results[idx] if 0 <= idx < len(self.current_results) else None
-        _pf_key = self._track_key(_pf_track) if _pf_track else None
-        try:
-            with self._pf_lock:
-                if self._pf_active_key is not None and _pf_key != self._pf_active_key:
-                    self._pf_gen += 1
-                self._pf_done_key = None
-        except Exception:
-            pass
         if start_at is None:
             # Любой другой запуск — сохранённая позиция возобновления больше
             # не ждёт (пользователь ушёл играть другое)
@@ -4389,11 +4366,6 @@ class LRed:
 
         track = self.current_results[idx]
         source = track.get("source", "unknown")
-
-        # v1.4.0: этот трек сейчас предзагружается? Дождаться фоновой скачки —
-        # файл почти готов, старт будет мгновенным (иначе две скачки пишут
-        # один файл). Пользователь ушёл на другой трек — выходим без ожидания.
-        self._wait_prefetch(track, seq)
 
         self._ui(lambda: self.meta_genre_label.configure(text=""))
         self._ui(lambda: self.meta_album_label.configure(text=""))
@@ -5569,7 +5541,6 @@ class LRed:
                 except tk.TclError:
                     pass
         # v1.4.0: умная предзагрузка следующего трека (сам стережёт порог)
-        self._prefetch_tick()
         self._update_job = self.root.after(250, self._schedule_ui_update)
 
     # ============================================================
@@ -6482,66 +6453,6 @@ class LRed:
     # За N секунд до конца текущего трека следующий качается в кэш в фоне:
     # пауз между треками на медленном интернете больше нет.
     # ============================================================
-    def _prefetch_sec(self):
-        try:
-            v = int(self.config.get("queue", {}).get("prefetch_sec", PREFETCH_DEFAULT_SEC))
-        except Exception:
-            v = PREFETCH_DEFAULT_SEC
-        return max(0, min(120, v))
-
-    def _next_queue_index(self):
-        """Кандидат «следующего» трека очереди. Рекомендации в конце списка
-        не предугадываем; в режиме shuffle выбор делается в момент перехода —
-        предзагрузка честно пропускается. None — предзагрузить нечего."""
-        n = len(self.current_results)
-        if n == 0 or self.repeat_one:
-            return None
-        if self.shuffle_mode and n > 1:
-            return None
-        nxt = self.current_track_idx + 1
-        if 0 <= nxt < n:
-            return nxt
-        if self.loop_enabled:
-            return 0
-        return None
-
-    def _prefetch_tick(self):
-        """Вызывается из тика UI (раз в 250 мс, копеечный по цене)."""
-        try:
-            sec = self._prefetch_sec()
-            if sec <= 0:
-                return
-            if not self.player.is_playing or self.player.is_paused:
-                return
-            dur = self.player.duration
-            if dur <= 0:
-                return
-            remaining = dur - self.player.get_position()
-            if remaining <= 0.5 or remaining > sec:
-                return
-            nxt = self._next_queue_index()
-            if nxt is None:
-                return
-            track = self.current_results[nxt]
-            if not isinstance(track, dict) or track.get("age_restricted"):
-                return
-            key = self._track_key(track)
-            if not key or key == self._track_key(self._current_playing_track() or {}):
-                return
-            with self._pf_lock:
-                if self._pf_active_key is not None:
-                    return
-                self._pf_active_key = key
-                self._pf_done_key = None
-                self._pf_status = None
-                self._pf_event.clear()
-                gen = self._pf_gen
-            self._pf_thread = threading.Thread(target=self._prefetch_worker, args=(track, gen), daemon=True)
-            self._pf_thread.start()
-            log_info(f"[PREFETCH] Старт фоновой скачки: {str(track.get('title', ''))[:40]}")
-        except Exception as e:
-            log_error("Prefetch tick", e)
-
     def _prefetch_resolve_url(self, track):
         """URL фоновой скачки (зеркало веток _play_track_worker). None — не умеем."""
         try:
@@ -6607,55 +6518,6 @@ class LRed:
         except Exception as e:
             log_error("PF download", e)
             return None
-
-    def _prefetch_worker(self, track, gen):
-        def cancelled():
-            return self._pf_gen != gen
-
-        path = self._pf_download_track(track, cancel_check=cancelled)
-        ok = bool(path)
-        with self._pf_lock:
-            self._pf_status = "ok" if ok else ("cancel" if self._pf_gen != gen else "fail")
-            self._pf_done_key = self._track_key(track)
-            self._pf_active_key = None
-        self._pf_event.set()
-
-        def _notify():
-            if self._pf_gen != gen:
-                return  # играет уже другой трек — предзагрузка неактуальна
-            if ok:
-                self._ui_set_status(self.t("prefetched"))
-            elif self._pf_status == "fail":
-                self._ui_set_status(self.t("prefetch_fail"))
-            else:
-                return
-            self.root.after(1500, self._restore_status)
-
-        self._ui(_notify)
-
-    def _wait_prefetch(self, track, seq):
-        """Клик по треку, который прямо сейчас предзагружается: ждём
-        завершения фоновой скачки (файл уже частично готов — это быстрее
-        повторной скачки). Пользователь ушёл на другой трек — выходим."""
-        key = self._track_key(track)
-        if not key or seq != self._play_seq:
-            return
-        with self._pf_lock:
-            active = (self._pf_active_key == key and self._pf_thread is not None
-                      and self._pf_thread.is_alive())
-        if not active:
-            return
-        log_info(f"[PREFETCH] Ожидание фоновой скачки: {str(track.get('title', ''))[:40]}")
-        waited = 0.0
-        while seq == self._play_seq and waited < PREFETCH_WAIT_CAP:
-            if self._pf_event.wait(0.2):
-                return
-            waited += 0.2
-            with self._pf_lock:
-                active = (self._pf_active_key == key and self._pf_thread is not None
-                          and self._pf_thread.is_alive())
-            if not active:
-                return
 
     # ============================================================
     # ЧИСТЫЙ ЭКСПОРТ (v1.4.0): «Сохранить на диск» с обложкой и тегами
@@ -6935,10 +6797,11 @@ class LRed:
         return key
 
     def _rail_icon(self, key):
-        """Иконка кнопки рейки Nuclear (только глиф, без подписи)."""
+        """Имя векторной иконки кнопки рейки Nuclear (v1.4.3: имя PIL-иконки
+        вместо юникод-глифа FA)."""
         for nav_key, icon, _txt in _NAV_ITEMS:
             if nav_key == key:
-                return FA[icon]
+                return icon
         return ""
 
     def _build_shell_default(self):
@@ -6989,12 +6852,15 @@ class LRed:
         rail = self._reg(tk.Frame(body, bg=COLORS["bg"], padx=4, pady=6), bg="bg")
         self.nu_rail = rail
         self.nu_nav = {}
+        # v1.4.3: рейка Nuclear — векторные PIL-иконки вместо юникод-глифов
+        # FA (🏠/⌕/♫/♬ — тофу без нужных шрифтов; скриншот Xvfb v1.4.2:
+        # пустые боксы). Кнопки регистрируются в _vec_btns — перекраска
+        # темы на лету, подсветка активного пункта в _apply_nav_highlight.
         for key, _icon, _txt in _NAV_ITEMS:
-            btn = tk.Button(rail, text=self._rail_icon(key), relief=tk.FLAT, bd=0,
-                            cursor="hand2", width=3,
-                            font=(self.ui_family, 15), pady=6,
-                            activebackground=COLORS["hover"], activeforeground=COLORS["fg"],
-                            command=lambda k=key: self._nav_to(k))
+            icon = self._rail_icon(key)
+            btn = self._make_fa_btn(rail, "", lambda k=key: self._nav_to(k),
+                                    icon=icon, isize=20, padx=9, pady=9)
+            btn.configure(activebackground=COLORS["hover"])
             btn.pack(fill=tk.X, pady=2)
             self.nu_nav[key] = btn
 
@@ -7106,7 +6972,9 @@ class LRed:
         return getattr(self, "_active_tab_key", None)
 
     def _apply_nav_highlight(self):
-        """Активный пункт сайдбара/рейки: акцент + подложка, остальные — тихие."""
+        """Активный пункт сайдбара/рейки: акцент + подложка, остальные — тихие.
+        v1.4.3: у векторных кнопок рейки дополнительно перекрашивается
+        сама иконка (accent/fg_secondary)."""
         active = self._current_nav_key()
         for nav in (getattr(self, "sp_nav", None), getattr(self, "nu_nav", None)):
             if not nav:
@@ -7116,6 +6984,12 @@ class LRed:
                 try:
                     btn.configure(bg=COLORS["hover"] if on else COLORS["bg"],
                                   fg=COLORS["accent"] if on else COLORS["fg_secondary"])
+                    if getattr(btn, "_vec_name", None):
+                        role = "accent" if on else "fg_secondary"
+                        btn._fg_role = role
+                        img = vector_photo(self.root, btn._vec_name, btn._vec_size, COLORS[role])
+                        btn.configure(image=img)
+                        btn._vec_img = img
                 except tk.TclError:
                     pass
 
@@ -7689,13 +7563,11 @@ class LRed:
         self.fa_font_small = load_font(self.root, size=11, emoji=emoji_font)
 
         self._refresh_vector_icons()
-        self.lang_ru_btn.configure(text=FA["flag_ru"])
-        self.lang_en_btn.configure(text=FA["flag_us"])
-        # v1.3.32: навигация Spotify (иконка+текст) и рейки Nuclear (иконки)
+        # v1.4.3: флаги — векторные кнопки, юникод-глиф больше не назначается
+        # v1.3.32: навигация Spotify (иконка+текст); рейка Nuclear — вектор
         for _nav_key, _nav_btn in getattr(self, "sp_nav", {}).items():
             _nav_btn.configure(text=self._nav_label(_nav_key))
-        for _nav_key, _nav_btn in getattr(self, "nu_nav", {}).items():
-            _nav_btn.configure(text=self._rail_icon(_nav_key))
+        self._apply_nav_highlight()
 
     def on_close(self):
         self._play_seq += 1

@@ -42,13 +42,14 @@ CANCELLED = "cancelled"
 for d in [CACHE_DIR, COVERS_CACHE, AUDIO_CACHE, LYRICS_CACHE]:
     d.mkdir(parents=True, exist_ok=True)
 
+# v1.4.3: FileHandler создаётся ДО basicConfig — совместимость с Python 3.8
+# (vermin относит encoding= внутри вызова к basicConfig, который получил этот
+# kwarg только в 3.9; на самом деле у FileHandler он есть с ранних версий).
+_file_log_handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.FileHandler(LOG_FILE, encoding="utf-8"),
-        logging.StreamHandler()
-    ]
+    handlers=[_file_log_handler, logging.StreamHandler()]
 )
 logger = logging.getLogger("music_player")
 

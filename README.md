@@ -2,8 +2,8 @@
 
 [English](README.en.md)
 
-![Версия](https://img.shields.io/badge/версия-1.4.0-orange)
-![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+![Версия](https://img.shields.io/badge/версия-1.4.3-orange)
+![Python](https://img.shields.io/badge/python-3.8%2B-blue)
 ![Лицензия](https://img.shields.io/badge/лицензия-MIT-green)
 ![Тесты](https://img.shields.io/badge/тесты-800%2B%20проверок-brightgreen)
 ![CI](https://github.com/project1rebirth/LRed-Music-Player/actions/workflows/ci.yml/badge.png)
@@ -107,7 +107,8 @@ python music_player/main.py
 
 FFmpeg ставить отдельно не нужно — pip-пакет `imageio-ffmpeg` приносит рабочий бинарник. Первый запуск откроет мастер настройки (тема → язык → остальное), дальше он не появляется.
 
-На Windows достаточно Python 3.9+ с галочкой «tcl/tk» (в официальных сборщиках включён по умолчанию).
+На Windows достаточно Python 3.8+ с галочкой «tcl/tk» (в официальных сборщиках включён по умолчанию).
+Совместимость 3.8 проверяется автоматическим стендом `scripts/check_py38_compat.py` (синтаксис + API + vermin).
 
 ## Управление
 

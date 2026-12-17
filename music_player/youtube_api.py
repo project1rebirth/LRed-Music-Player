@@ -27,15 +27,31 @@ import threading
 import subprocess
 
 from utils import log_info, log_error, cleanup_cache, CANCELLED
-from imageio_ffmpeg import get_ffmpeg_exe
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 WORKER_SCRIPT = os.path.join(APP_DIR, "yt_worker.py")
 
-_ffmpeg_exe = get_ffmpeg_exe()
-_ffmpeg_dir = os.path.dirname(_ffmpeg_exe)
-if _ffmpeg_dir not in os.environ.get("PATH", ""):
-    os.environ["PATH"] = _ffmpeg_dir + os.pathsep + os.environ.get("PATH", "")
+# v1.4.3: imageio_ffmpeg (~6 MB ОЗУ) больше не импортируется при старте
+# приложения: путь к exe резолвится лениво — перед первым скачиванием
+# YouTube. Побочный эффект старого варианта: PATH-патч и импорт модуля
+# даже когда пользователь слушает только SoundCloud/Audius.
+_FFMPEG_LOCK = threading.Lock()
+_FFMPEG_EXE = None
+
+
+def get_ffmpeg_exe():
+    """Ленивый резолвер пути к ffmpeg + однократный PATH-патч."""
+    global _FFMPEG_EXE
+    if _FFMPEG_EXE is None:
+        with _FFMPEG_LOCK:
+            if _FFMPEG_EXE is None:
+                from imageio_ffmpeg import get_ffmpeg_exe as _resolve
+                exe = _resolve()
+                _dir = os.path.dirname(exe)
+                if _dir not in os.environ.get("PATH", ""):
+                    os.environ["PATH"] = _dir + os.pathsep + os.environ.get("PATH", "")
+                _FFMPEG_EXE = exe
+    return _FFMPEG_EXE
 
 # Клиенты, через которые часто видны age-restricted видео без входа
 AGE_BYPASS_CLIENTS = [
@@ -199,7 +215,7 @@ class YouTubeAPI:
             # на ranged-чанки по 10 MB, которые тоже качаются параллельно.
             "concurrent_fragment_downloads": 4,
             "http_chunk_size": 10 * 1024 * 1024,
-            "ffmpeg_location": _ffmpeg_exe,
+            "ffmpeg_location": get_ffmpeg_exe(),
         }
 
     # ============================================================

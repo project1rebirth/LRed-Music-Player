@@ -33,12 +33,21 @@ def rss_mb(pid=None):
 os.environ["SDL_AUDIODRIVER"] = "dummy"
 
 # ============================================================
-# 1. Импорт всего плеера: yt_dlp не должен попасть в процесс
+# 1. Импорт всего плеера: yt_dlp / imageio_ffmpeg / mutagen не должны
+#    попасть в процесс (v1.4.3: imageio_ffmpeg ~6 MB и mutagen ~4 MB
+#    переведены на ленивый импорт — замер в блоке 1b)
 # ============================================================
 base = rss_mb()
 import main  # тянет tkinter, pygame, PIL, requests, все API
 after_main = rss_mb()
 check("import main: yt_dlp отсутствует в процессе", "yt_dlp" not in sys.modules)
+check("import main: imageio_ffmpeg отсутствует в процессе (лениво с v1.4.3)",
+      "imageio_ffmpeg" not in sys.modules)
+check("import main: mutagen отсутствует в процессе (лениво, только экспорт)",
+      "mutagen" not in sys.modules)
+ya = sys.modules.get("youtube_api")
+check("import main: ffmpeg-путь ещё не резолвился (ленивость не только импорта)",
+      ya is not None and getattr(ya, "_FFMPEG_EXE", "missing") is None)
 print(f"  [ОЗУ] bare python: {base:.1f} MB -> после import main: {after_main:.1f} MB")
 
 # ============================================================
@@ -69,6 +78,32 @@ try:
           f"дельта {after - before:.1f} MB")
 except Exception as e:
     print(f"  (замер yt_dlp не удался: {e}; stdout={probe.stdout!r} stderr={probe.stderr[:200]!r})")
+
+# ============================================================
+# 1b. Эталон: сколько стоит imageio_ffmpeg (v1.4.3: лениво — экономия
+#     до первого воспроизведения/скачки)
+# ============================================================
+probe_ff = subprocess.run(
+    [sys.executable, "-c",
+     "def rss():\n"
+     "    with open('/proc/self/status') as f:\n"
+     "        for l in f:\n"
+     "            if l.startswith('VmRSS'):\n"
+     "                return int(l.split()[1])\n"
+     "    return 0\n"
+     "b = rss()\n"
+     "import imageio_ffmpeg\n"
+     "imageio_ffmpeg.get_ffmpeg_exe()\n"
+     "print(b, rss())\n"],
+    capture_output=True, text=True, timeout=120,
+)
+try:
+    bff, aff = [int(x) / 1024 for x in probe_ff.stdout.split()]
+    print(f"  [ОЗУ] imageio_ffmpeg с резолвом exe: {aff - bff:.1f} MB")
+    check("imageio_ffmpeg стоит заметных MB (ленивость оправдана)", aff - bff > 2.0,
+          f"дельта {aff - bff:.1f} MB")
+except Exception as e:
+    print(f"  (замер imageio_ffmpeg не удался: {e}; stdout={probe_ff.stdout!r})")
 
 # ============================================================
 # 3. ОЗУ-кэш метаданных: вытеснение при переполнении

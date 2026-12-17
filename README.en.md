@@ -3,7 +3,7 @@
 [Русский](README.md)
 
 ![Version](https://img.shields.io/badge/version-1.3.38-orange)
-![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+![Python](https://img.shields.io/badge/python-3.8%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Tests](https://img.shields.io/badge/tests-800%2B%20checks-brightgreen)
 ![CI](https://github.com/project1rebirth/LRed-Music-Player/actions/workflows/ci.yml/badge.png)
@@ -102,7 +102,8 @@ python music_player/main.py
 
 No need to install FFmpeg separately — the `imageio-ffmpeg` pip package ships a working binary. The first launch opens the setup wizard (theme → language → extras); it never nags again.
 
-On Windows, Python 3.9+ with "tcl/tk" enabled (on by default in official installers) is enough.
+On Windows, Python 3.8+ with "tcl/tk" enabled (on by default in official installers) is enough.
+Python 3.8 compatibility is enforced by `scripts/check_py38_compat.py` (syntax + API + vermin).
 
 ## Controls
 

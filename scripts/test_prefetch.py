@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Честный стенд v1.4.0 «Умный предзагрузчик следующего трека».
+"""Честный стенд скачивания БЕЗ воспроизведения + гейты удаления предзагрузки.
+
+v1.4.3: фоновая предзагрузка следующего трека УДАЛЕНА по решению пользователя
+(«предзагрузка только мешает»: клик по треку зависал в ожидании фоновой
+скачки до 240 c). Метод AudioPlayer.prefetch_url() остался — он нужен
+экспорту («Сохранить на диск»), поэтому A-E продолжают защищать его.
 
 Без подмен: настоящий AudioPlayer.prefetch_url() качает с РЕАЛЬНОГО
 локального HTTP-сервера (threading + http.server) в реальный кэш; счётчик
@@ -8,15 +13,16 @@
 
 A. prefetch_url: файл появляется в кэше ({source}_{id}.mp3), сервер видит
    РОВНО один GET; повторный prefetch — ноль новых запросов (кэш).
-B. play_url после предзагрузки: ни одного нового запроса, трек играет.
+B. play_url после скачивания: ни одного нового запроса, трек играет.
 C. Отмена: cancel_check=True до старта -> CANCELLED, мусора в кэше нет.
 D. Атомарность: во время медленной скачки .pfpart не публикуется до конца
    (сервер отдаёт медленно, файл появляется только после завершения).
 E. Битый ответ (HTML вместо аудио) отбраковывается, файл не публикуется.
-F. Логика выбора следующего: LRed._next_queue_index на реальном методе
-   (линейный +1, loop -> 0, repeat_one/shuffle/конец списка -> None).
-G. Порог тика: prefetch_due-логика _prefetch_tick проверяется на честной
-   арифметике remaining <= prefetch_sec (stub-плеер с реальными полями).
+F. Предзагрузка удалена (v1.4.3): у LRed нет _prefetch_tick/_prefetch_worker/
+   _wait_prefetch/_prefetch_sec/_next_queue_index и _pf_*-состояния; в
+   исходнике main.py нет PREFETCH_DEFAULT_SEC/PREFETCH_WAIT_CAP и вызова
+   _prefetch_tick из UI-тика. Мутационная чувствительность: возврат любого
+   из этих символов делает стенд красным.
 Запуск: python3 scripts/test_prefetch.py
 """
 import os
@@ -26,6 +32,7 @@ import time
 import threading
 import tempfile
 import http.server
+import inspect
 import socketserver
 
 PROJ = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "music_player")
@@ -172,111 +179,32 @@ check("E2 мусорного файла нет",
       not os.path.exists(os.path.join(player.cache_dir, "audius_pf5.mp3")))
 
 # ============================================================
-print("--- F. _next_queue_index на реальном методе LRed ---")
+print("--- F. Предзагрузка удалена (v1.4.3) — мутационные гейты ---")
 import main as M
 
+gone_methods = ("_prefetch_tick", "_prefetch_worker", "_wait_prefetch",
+                "_prefetch_sec", "_next_queue_index")
+missing = [m for m in gone_methods if hasattr(M.LRed, m)]
+check("F1 у LRed нет методов предзагрузки", not missing, f"живы: {missing}")
 
-class Stub:
-    pass
+gone_attrs = ("_pf_lock", "_pf_thread", "_pf_active_key", "_pf_done_key",
+              "_pf_gen", "_pf_status", "_pf_event")
+check("F2 PREFETCH-констант больше нет",
+      not hasattr(M, "PREFETCH_DEFAULT_SEC") and not hasattr(M, "PREFETCH_WAIT_CAP"))
 
+main_src = open(os.path.join(PROJ, "main.py"), encoding="utf-8").read()
+leftover = [tok for tok in ("_pf_active_key", "_pf_thread", "_pf_event",
+                            "PREFETCH_DEFAULT_SEC", "PREFETCH_WAIT_CAP",
+                            "self._prefetch_tick", "_wait_prefetch(")
+            if tok in main_src]
+check("F3 в main.py нет остатков prefetch-механики", not leftover, f"{leftover}")
+check("F4 UI-тик не дёргает предзагрузку",
+      "self._prefetch_tick()" not in main_src)
 
-def make_stub(results, idx, loop=True, repeat_one=False, shuffle=False):
-    s = Stub()
-    s.current_results = results
-    s.current_track_idx = idx
-    s.loop_enabled = loop
-    s.repeat_one = repeat_one
-    s.shuffle_mode = shuffle
-    return s
-
-
-tracks = [{"source": "soundcloud", "id": str(i)} for i in range(3)]
-check("F1 линейный следующий = idx+1", M.LRed._next_queue_index(make_stub(tracks, 0)) == 1)
-check("F2 последний при loop -> 0", M.LRed._next_queue_index(make_stub(tracks, 2, loop=True)) == 0)
-check("F3 последний без loop -> None", M.LRed._next_queue_index(make_stub(tracks, 2, loop=False)) is None)
-check("F4 repeat_one -> None (трек повторяется сам)",
-      M.LRed._next_queue_index(make_stub(tracks, 0, repeat_one=True)) is None)
-check("F5 shuffle -> None (выбор в момент перехода, честно не предугадываем)",
-      M.LRed._next_queue_index(make_stub(tracks, 0, shuffle=True)) is None)
-check("F6 пустая очередь -> None", M.LRed._next_queue_index(make_stub([], -1)) is None)
-
-# ============================================================
-print("--- G. Порог тика предзагрузки (реальная арифметика) ---")
-# _prefetch_tick решает по remaining = dur - pos; проверяем на stub-плеере,
-# что при remaining внутри порога тик реально стартует поток скачки.
-import urllib.request
-
-
-class FakePlayer:
-    def __init__(self, pos=85.0):
-        self.is_playing = True
-        self.is_paused = False
-        self.duration = 100.0
-        self.pos = pos
-
-    def get_position(self):
-        return self.pos
-
-
-class AppStub:
-    # stub — обычный класс, а не наследник LRed: честные методы подставляем
-    # как функции класса (в живом плеере они приходят по MRO сами).
-    # Состояние — ТОЛЬКО в инстансе: несколько сценариев не должны делить его.
-    _prefetch_sec = M.LRed._prefetch_sec
-    _next_queue_index = M.LRed._next_queue_index
-
-    def __init__(self, prefetch_sec=18, pos=85.0):
-        self.player = FakePlayer(pos=pos)
-        self.config = {"queue": {"prefetch_sec": prefetch_sec}}
-        self.current_results = [
-            {"source": "soundcloud", "id": "cur", "title": "cur"},
-            {"source": "soundcloud", "id": "nxt", "title": "nxt"},
-        ]
-        self.current_track_idx = 0
-        self.repeat_one = False
-        self.shuffle_mode = False
-        self._pf_lock = threading.Lock()
-        self._pf_active_key = None
-        self._pf_done_key = None
-        self._pf_status = None
-        self._pf_event = threading.Event()
-        self._pf_gen = 0
-        self._pf_thread = None
-        self.spawned = []
-
-    def _track_key(self, tr):
-        return (tr.get("source"), str(tr.get("id")))
-
-    def _current_playing_track(self):
-        return self.current_results[self.current_track_idx]
-
-    def _prefetch_worker(self, track, gen):
-        self.spawned.append(track.get("id"))
-
-    def _prefetch_tick(self):
-        # тот же код, что у LRed: подменяем только создание потока
-        M.LRed._prefetch_tick(self)
-
-
-app = AppStub()
-app._prefetch_tick()   # remaining = 15 <= 18 -> должен стартовать поток
-# поток стартовал асинхронно — ждём честно, пока воркер отметится
-deadline = time.time() + 2.0
-while time.time() < deadline and not app.spawned:
-    time.sleep(0.05)
-check("G1 remaining 15s при пороге 18s -> предзагрузка стартует",
-      app.spawned == ["nxt"] and app._pf_active_key == ("soundcloud", "nxt"),
-      f"{app.spawned}")
-app._prefetch_tick()   # уже активна — второй раз не стартует
-check("G2 повторный тик не плодит вторую скачку", app.spawned == ["nxt"])
-
-app2 = AppStub(pos=50.0)  # remaining = 50 > 18
-app2._prefetch_tick()
-check("G3 далеко до конца -> тик молчит", app2.spawned == [] and app2._pf_active_key is None)
-
-app3 = AppStub(prefetch_sec=0)  # выключено настройкой
-app3._prefetch_tick()
-check("G4 prefetch_sec=0 -> фича выключена", app3.spawned == [])
+# Клик по треку не ждёт фоновой скачки: в воркере воспроизведения сразу
+# за seq-проверкой идёт работа с UI, а не ожидание.
+pw = inspect.getsource(M.LRed._play_track_worker)
+check("F5 _play_track_worker не ждёт скачивания", "_wait_prefetch" not in pw)
 
 try:
     player.cleanup()

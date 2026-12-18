@@ -41,8 +41,10 @@ ASSETS = [
 
 
 def fetch_release():
+    # по тегу, а не /releases/latest: Latest может быть позже опубликованный
+    # релиз (v1.4.3 опубликовалась после v1.4.4) — PATCH по id релиза
     req = urllib.request.Request(
-        f"https://api.github.com/repos/{REPO}/releases/latest",
+        f"https://api.github.com/repos/{REPO}/releases/tags/v{V}",
         headers={"Authorization": f"Bearer {TOKEN}",
                  "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req) as r:

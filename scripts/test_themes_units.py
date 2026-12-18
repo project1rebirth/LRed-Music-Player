@@ -94,6 +94,28 @@ check("cyber: тёмная с кислотным акцентом",
 check("9 тем дают 9 разных bg (сетка галереи не имеет повторов)",
       len({pal["bg"].lower() for pal in TH.THEMES.values()}) == 9)
 
+# 10. v1.4.5 unslop-бар (референс heydamir/unslop, tokens.md):
+#     muted-текст >= 4.5:1 на каждой поверхности; текст на акценте >= 4.5:1
+for key, pal in TH.THEMES.items():
+    for surf in ("bg", "bg_secondary", "bg_tertiary", "btn_bg", "btn_hover", "zebra", "progress_bg"):
+        r = TH.contrast_ratio(pal["fg_secondary"], pal[surf])
+        check(f"{key}: muted на {surf} >= 4.5 (unslop)", r >= 4.5, f"{r:.2f}")
+    ra = TH.contrast_ratio(pal["accent_fg"], pal["accent"])
+    check(f"{key}: текст на акценте >= 4.5 (unslop)", ra >= 4.5, f"{ra:.2f}")
+    rh = TH.contrast_ratio(pal["accent_fg"], pal["accent_hover"])
+    check(f"{key}: текст на акцент-hover >= 4.5 (unslop)", rh >= 4.5, f"{rh:.2f}")
+# валидатор отвергает просадку ниже unslop-бара (защита от отката)
+bad_acc = dict(TH.THEMES["dark"])
+bad_acc["accent_fg"] = "#ffffff"  # белое на оранжевом = 3.21 < 4.5
+check("validate: ловит текст на акценте ниже unslop-бара",
+      any("accent_fg/accent" in p for p in TH.validate_theme(bad_acc)),
+      str(TH.validate_theme(bad_acc)))
+bad_mut = dict(TH.THEMES["ocean"])
+bad_mut["fg_secondary"] = "#5a6270"  # светлый muted на тёмном ocean < 4.5
+check("validate: ловит muted ниже unslop-бара на raised-поверхности",
+      any("fg_secondary" in p for p in TH.validate_theme(bad_mut)),
+      str(TH.validate_theme(bad_mut)))
+
 print(f"\n===== ИТОГ: PASS={len(PASS)} FAIL={len(FAIL)} =====")
 for f in FAIL:
     print("  FAIL:", f)

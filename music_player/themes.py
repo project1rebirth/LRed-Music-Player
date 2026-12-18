@@ -40,7 +40,7 @@ THEMES = {
     "dark": {
         "bg": "#0f0f0f", "bg_secondary": "#1a1a1a", "bg_tertiary": "#272727",
         "fg": "#f1f1f1", "fg_secondary": "#aaaaaa",
-        "accent": "#ff5500", "accent_fg": "#ffffff", "accent_hover": "#ff6a1f",
+        "accent": "#ff5500", "accent_fg": "#0f0f0f", "accent_hover": "#ff6a1f",
         "accent_bc": "#1da0c3", "accent_yt": "#ff4444", "accent_dz": "#c2f950",
         "accent_it": "#fa57c1", "accent_au": "#a48dff",
         "accent_hh": "#e8496b", "accent_cc": "#55c78a",
@@ -53,7 +53,7 @@ THEMES = {
     "black": {
         "bg": "#000000", "bg_secondary": "#0a0a0a", "bg_tertiary": "#1c1c1c",
         "fg": "#f5f5f5", "fg_secondary": "#9e9e9e",
-        "accent": "#ff5500", "accent_fg": "#ffffff", "accent_hover": "#ff6a1f",
+        "accent": "#ff5500", "accent_fg": "#000000", "accent_hover": "#ff6a1f",
         "accent_bc": "#3ab5dd", "accent_yt": "#ff5555", "accent_dz": "#c2f950",
         "accent_it": "#ff6cc8", "accent_au": "#a48dff",
         "accent_hh": "#ef5577", "accent_cc": "#5ccf96",
@@ -66,7 +66,7 @@ THEMES = {
     "light": {
         "bg": "#f7f7f8", "bg_secondary": "#ffffff", "bg_tertiary": "#e6e8ec",
         "fg": "#1c1e22", "fg_secondary": "#5a6270",
-        "accent": "#ff5500", "accent_fg": "#ffffff", "accent_hover": "#e04d00",
+        "accent": "#ff5500", "accent_fg": "#1c1e22", "accent_hover": "#ff6a1f",
         "accent_bc": "#147aa8", "accent_yt": "#cc0000", "accent_dz": "#5a9e1f",
         "accent_it": "#c72486", "accent_au": "#5b3fd6",
         "accent_hh": "#c41e45", "accent_cc": "#237a4e",
@@ -81,7 +81,7 @@ THEMES = {
     "latte": {
         "bg": "#f6f1e7", "bg_secondary": "#fffdf8", "bg_tertiary": "#e9e1d2",
         "fg": "#2e2418", "fg_secondary": "#6e5d47",
-        "accent": "#c2762b", "accent_fg": "#ffffff", "accent_hover": "#d58538",
+        "accent": "#c2762b", "accent_fg": "#1c1410", "accent_hover": "#d58538",
         "accent_bc": "#147aa8", "accent_yt": "#cc0000", "accent_dz": "#5a9e1f",
         "accent_it": "#c72486", "accent_au": "#5b3fd6",
         "accent_hh": "#c41e45", "accent_cc": "#237a4e",
@@ -107,7 +107,7 @@ THEMES = {
     "sunset": {
         "bg": "#14101f", "bg_secondary": "#1c1530", "bg_tertiary": "#2a1f44",
         "fg": "#f3eaff", "fg_secondary": "#a89ec8",
-        "accent": "#ff3e8a", "accent_fg": "#ffffff", "accent_hover": "#ff5f9f",
+        "accent": "#ff3e8a", "accent_fg": "#14101f", "accent_hover": "#ff5f9f",
         "accent_bc": "#4fc3f7", "accent_yt": "#ff6b6b", "accent_dz": "#b8e986",
         "accent_it": "#ff5fd7", "accent_au": "#b39dff",
         "accent_hh": "#ff5c7f", "accent_cc": "#66d9a0",
@@ -134,7 +134,7 @@ THEMES = {
     "gta6": {
         "bg": "#120d1a", "bg_secondary": "#1a1226", "bg_tertiary": "#291c3b",
         "fg": "#ffeffb", "fg_secondary": "#c39ad0",
-        "accent": "#ff1f8f", "accent_fg": "#ffffff", "accent_hover": "#ff4dab",
+        "accent": "#ff1f8f", "accent_fg": "#120d1a", "accent_hover": "#ff4dab",
         "accent_bc": "#3ad6f5", "accent_yt": "#ff6b6b", "accent_dz": "#b8e986",
         "accent_it": "#ff86d9", "accent_au": "#b39dff",
         "accent_hh": "#ff5c7f", "accent_cc": "#6be3a6",
@@ -218,7 +218,11 @@ def contrast_ratio(c1, c2):
 
 
 def validate_theme(theme):
-    """Полная проверка темы: все ключи, hex-формат, читабельность. -> список проблем."""
+    """Полная проверка темы: все ключи, hex-формат, читабельность. -> список проблем.
+    Пороги по референсу unslop (heydamir/unslop, tokens.md):
+    muted-текст держит >= 4.5:1 на КАЖДОЙ поверхности, где может лежать
+    (включая raised — кнопки/зебру/прогресс), текст на акценте — >= 4.5:1
+    (в v1.4.5 у акцентных кнопок тёмный текст на яркой заливке)."""
     problems = []
     for k in REQUIRED_KEYS:
         if k not in theme:
@@ -226,10 +230,13 @@ def validate_theme(theme):
         elif not _HEX.match(str(theme[k])):
             problems.append(f"{k}: не hex-цвет {theme[k]!r}")
     pairs = [("fg", "bg", 4.5), ("fg", "bg_secondary", 4.0),
-             ("fg_secondary", "bg_secondary", 3.0),
-             ("selection_fg", "selection", 3.0), ("accent_fg", "accent", 3.0),
              ("fg", "bg_tertiary", 4.0), ("fg", "btn_bg", 4.0),
-             ("fg_secondary", "bg", 3.0)]
+             ("fg_secondary", "bg", 4.5), ("fg_secondary", "bg_secondary", 4.5),
+             ("fg_secondary", "bg_tertiary", 4.5), ("fg_secondary", "btn_bg", 4.5),
+             ("fg_secondary", "btn_hover", 4.5), ("fg_secondary", "zebra", 4.5),
+             ("fg_secondary", "progress_bg", 4.5),
+             ("selection_fg", "selection", 4.5),
+             ("accent_fg", "accent", 4.5), ("accent_fg", "accent_hover", 4.5)]
     for f, b, min_r in pairs:
         if f in theme and b in theme:
             r = contrast_ratio(theme[f], theme[b])

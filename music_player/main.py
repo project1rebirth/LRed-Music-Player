@@ -147,7 +147,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.4"
+VERSION = "1.4.5"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -383,6 +383,8 @@ I18N = {
         "tooltip_del": "Удалить выбранный трек",
         "tooltip_clear": "Очистить избранное",
         "fallback_next": "⤼ Следующий трек: {}",
+        "auto_source_swap": "⟳ {} не отдал трек — тот же трек с {}",
+        "auto_source_none": "⟳ Той же песни на других источниках нет",
         "fallback_rec": "⤼ Рекомендация: {}",
         "fallback_wrap": "⤼ Избранное с начала: {}",
         "fallback_limit": "[FALLBACK] Лимит попыток исчерпан",
@@ -398,6 +400,7 @@ I18N = {
         "set_loop": "Зацикливать список по кругу",
         "set_rec": "Продолжать рекомендациями после конца списка",
         "set_fb": "Автопереход на следующий трек при ошибке (fallback)",
+        "set_auto_source": "Авто-источник: если трек не качается, взять его же с другого (SoundCloud → Audius → HearThis → YouTube)",
         "set_fb_limit": "Лимит fallback-попыток подряд:",
         "set_ui": "Интерфейс",
         "set_icons": "Эмодзи-иконки (выкл. — простые символы)",
@@ -660,6 +663,8 @@ I18N = {
         "tooltip_del": "Remove selected track",
         "tooltip_clear": "Clear favorites",
         "fallback_next": "⤼ Next track: {}",
+        "auto_source_swap": "⟳ {} failed — same track from {}",
+        "auto_source_none": "⟳ Same track not found on other sources",
         "fallback_rec": "⤼ Recommended: {}",
         "fallback_wrap": "⤼ Favorites from start: {}",
         "fallback_limit": "[FALLBACK] Attempt limit reached",
@@ -675,6 +680,7 @@ I18N = {
         "set_loop": "Loop the list",
         "set_rec": "Continue with recommendations after the list ends",
         "set_fb": "Auto-skip to next track on error (fallback)",
+        "set_auto_source": "Auto source: if a track fails to download, fetch the same one from another source (SoundCloud → Audius → HearThis → YouTube)",
         "set_fb_limit": "Fallback attempts in a row:",
         "set_ui": "Interface",
         "set_icons": "Emoji icons (off — plain symbols)",
@@ -1030,6 +1036,9 @@ class LRed:
         self.repeat_one = bool(qcfg.get("repeat_one", False))
         self.recommend_on_end = bool(qcfg.get("recommend_on_end", True))
         self.fallback_enabled = bool(qcfg.get("fallback_enabled", True))
+        # v1.4.5: опция «Авто-источник» — если трек не скачивается со своего
+        # источника, плеер ищет ту же песню на другом и качает оттуда.
+        self.auto_source = bool(qcfg.get("auto_source", True))
         try:
             self.fallback_limit = max(1, min(10, int(qcfg.get("fallback_limit", MAX_FALLBACK_DEPTH))))
         except Exception:
@@ -1154,6 +1163,9 @@ class LRed:
         # ключи битых треков в текущей цепочке fallback
         self._play_seq = 0
         self._failed_keys = set()
+        # v1.4.5 «Авто-источник»: песня -> уже опробованные источники,
+        # чтобы цепочка подмен не ходила по кругу (капа 200 записей)
+        self._as_tried = {}
         # Живая смена EQ: поколение обработки + флаг «слайдеры двигает пресет»
         # (tk.Scale шлёт command при программном var.set — без флага пресет
         # мгновенно превращался бы в «Свои»)
@@ -4643,6 +4655,13 @@ class LRed:
     def _request_fallback(self, track, depth, reason):
         """Вызывается из воркера при ошибке. Подбирает замену и запускает её."""
         log_info(f"[FALLBACK] depth={depth} reason={reason}")
+        # 0) v1.4.5: опция «Авто-источник» — прежде чем пропускать трек,
+        #    попробовать ту же песню на другом источнике. Работает даже при
+        #    выключенном fallback (это отдельная галочка в ⚙), с той же
+        #    защитой по глубине, чтобы не зациклить цепочку.
+        if self.auto_source and depth < self.fallback_limit \
+                and self._auto_source_swap(track, depth, reason):
+            return
         self._failed_keys.add(self._track_key(track))
         # Капа от долгих сессий: список нужен только внутри одной цепочки
         # fallback — копить его бесконечно значит дарить ОЗУ
@@ -4716,6 +4735,140 @@ class LRed:
             return (track.get("source"), str(track.get("id")))
         except Exception:
             return None
+
+    # ============================================================
+    # АВТО-ИСТОЧНИК (v1.4.5): «если у первоначального нет — взять с другого».
+    # Опция в ⚙ (config.queue.auto_source, вкл. по умолчанию). Когда трек не
+    # скачался со своего источника, плеер ищет ТУ ЖЕ песню (артист+название,
+    # длительность в допуске) на других источниках и качает оттуда. Порядок
+    # цепочки — по скорости поиска, YouTube последним (медленный yt-dlp).
+    # ============================================================
+    _AS_SOURCE_ORDER = ("soundcloud", "audius", "hearthis", "youtube")
+
+    @staticmethod
+    def _norm_song_text(s):
+        """Нормализация строки песни: нижний регистр, без пунктуации/скобок,
+        без хвостов «feat. …», «(official video)», «[…]». Для сличения песен
+        между источниками, где названия оформляются по-разному."""
+        s = str(s or "").lower()
+        s = re.sub(r"\((feat|ft|with|prod|official|lyrics?|audio|video|hd|4k|remaster\w*|visualizer)\b[^)]*\)", " ", s)
+        s = re.sub(r"\[(feat|ft|with|prod|official|lyrics?|audio|video|hd|4k|remaster\w*)\b[^\]]*\]", " ", s)
+        s = re.sub(r"\b(feat|ft)\.?\s+.*$", " ", s)
+        # YouTube: автогенерированные каналы артиста зовутся «Имя - Topic»
+        s = re.sub(r"[-–—]\s*topic\b", " ", s)
+        s = re.sub(r"[^\w\s]", " ", s, flags=re.UNICODE)
+        return re.sub(r"\s+", " ", s).strip()
+
+    def _song_key(self, track):
+        """Ключ песни в обход источников — нормализованные артист+название.
+        None у безымянных (стримы, локальные файлы без тегов)."""
+        try:
+            a = self._norm_song_text(track.get("artist"))
+            t = self._norm_song_text(track.get("title"))
+            return f"{a}|{t}" if (a or t) else None
+        except Exception:
+            return None
+
+    def _song_score(self, cand, artist_n, title_n, dur_ms):
+        """Оценка кандидата «та же песня?» (None | 0..1). Название — через
+        Jaccard (лишние слова тоже ошибка: «совсем другая песня» не должна
+        проходить на одной совпавшей длительности), артист — через inter/min
+        (двойные артисты и «- Topic» не должны валить совпадение)."""
+        cand_artist = self._norm_song_text(cand.get("artist"))
+        cand_title = self._norm_song_text(cand.get("title"))
+        wt, wct = set(title_n.split()), set(cand_title.split())
+        if not wt or not wct:
+            return None
+        t_ratio = len(wt & wct) / len(wt | wct)
+        wa = set(artist_n.split()) if artist_n else set()
+        wca = set(cand_artist.split())
+        a_ratio = (len(wa & wca) / min(len(wa), len(wca))) if wa else 1.0
+        text = 0.65 * t_ratio + 0.35 * a_ratio
+        cdur = cand.get("duration") or 0
+        if dur_ms > 0 and cdur > 0:
+            # допуск: ±15 с или ±12%, что больше — длинные миксы не отсеивать
+            tol = max(15000, int(dur_ms * 0.12))
+            if abs(cdur - dur_ms) > tol:
+                return None  # чужой трек с похожим названием (урок NetEase guard)
+            dur_part = 1.0 - min(1.0, abs(cdur - dur_ms) / max(tol, 1))
+            return text * (0.55 + 0.45 * dur_part)
+        return text if text >= 0.65 else None  # без длительности — строже к тексту
+
+    def _as_search_source(self, source, query):
+        """Поиск на одном источнике для авто-источника. [] — пусто/ошибка.
+        Ошибка одного источника не валит цепочку."""
+        api = {"soundcloud": self.sc_api, "audius": self.au_api,
+               "hearthis": self.hh_api, "youtube": self.yt_api}.get(source)
+        if api is None:
+            return []
+        try:
+            return api.search(query, limit=8) or []
+        except Exception as e:
+            log_error(f"Auto-source search {source}", e)
+            return []
+
+    def _find_on_other_sources(self, track, exclude=()):
+        """Та же песня на другом источнике: перебор цепочки по порядку,
+        лучший кандидат по _song_score. None — нигде не нашлось.
+        (Единая точка для воспроизведения и экспорта.)"""
+        artist = (track.get("artist") or "").strip()
+        title = (track.get("title") or "").strip()
+        if not (artist or title):
+            return None
+        artist_n = self._norm_song_text(artist)
+        title_n = self._norm_song_text(title)
+        dur_ms = 0
+        try:
+            dur_ms = int(track.get("duration") or 0)
+        except (TypeError, ValueError):
+            dur_ms = 0
+        query = f"{artist} {title}".strip()
+        exclude = {s for s in exclude if s}
+        best, best_score = None, 0.0
+        for source in self._AS_SOURCE_ORDER:
+            if source in exclude or source == track.get("source"):
+                continue
+            for cand in self._as_search_source(source, query):
+                if not isinstance(cand, dict) or not cand.get("id"):
+                    continue
+                key = self._track_key(cand)
+                if key in self._failed_keys:
+                    continue
+                score = self._song_score(cand, artist_n, title_n, dur_ms)
+                if score is not None and score > best_score:
+                    best, best_score = cand, score
+        return best if best_score >= 0.45 else None
+
+    def _auto_source_swap(self, track, depth, reason):
+        """Опция «Авто-источник»: найти ту же песню на другом источнике и
+        запустить её. True — замена запущена. Вызывается из воркера."""
+        song = self._song_key(track)
+        if not song:
+            return False
+        # Капа от долгих сессий: ключи песен копить бесконечно = дарить ОЗУ
+        if len(self._as_tried) > 200:
+            self._as_tried.clear()
+        tried = self._as_tried.setdefault(song, set())
+        tried.add(track.get("source"))
+        alt = self._find_on_other_sources(track, exclude=tried)
+        if not alt:
+            log_info(f"[AUTO-SOURCE] {song[:60]} — совпадений нет")
+            self._ui_set_status(self.t("auto_source_none"))
+            return False
+        tried.add(alt.get("source"))
+        log_info(f"[AUTO-SOURCE] {track.get('source')} -> {alt.get('source')} "
+                 f"({song[:60]})")
+        self._ui_set_status(self.t("auto_source_swap",
+                                   str(track.get("source") or "?").upper(),
+                                   str(alt.get("source") or "?").upper()))
+
+        def _swap_apply(alt=alt, depth=depth):
+            # В GUI-потоке: append + запуск — как у fallback-рекомендации
+            if alt not in self.current_results:
+                self.current_results.append(alt)
+            self.play_track(self.current_results.index(alt), depth + 1)
+        self._ui(_swap_apply)
+        return True
 
     def _refresh_track_row(self, track):
         """Обновляет строку трека в списке (например, когда Bandcamp-поиск
@@ -6488,9 +6641,31 @@ class LRed:
                 continue
         return None
 
-    def _pf_download_track(self, track, cancel_check=None):
+    def _pf_download_track(self, track, cancel_check=None, allow_auto_source=True):
         """Скачать трек в кэш БЕЗ воспроизведения (предзагрузка / экспорт).
-        Возвращает путь файла | None."""
+        Возвращает путь файла | None. v1.4.5: при неудаче своего источника
+        и включённой опции «Авто-источник» качает ту же песню с другого."""
+        res = self._pf_download_track_direct(track, cancel_check)
+        if res:
+            return res
+        # Свой источник не дал файл — та же песня с другого. Один уровень
+        # подмены: у альтернативы allow_auto_source=False, иначе битый
+        # кандидат бесконечно перекачивал бы сам себя.
+        if not allow_auto_source or not self.auto_source:
+            return None
+        if cancel_check is not None and cancel_check():
+            return None  # текущий запуск устарел — не тратим сеть
+        if not self._song_key(track):
+            return None
+        alt = self._find_on_other_sources(track, exclude={track.get("source")})
+        if alt and self._track_key(alt) != self._track_key(track):
+            log_info(f"[AUTO-SOURCE][export] {track.get('source')} -> {alt.get('source')}")
+            return self._pf_download_track(alt, cancel_check=cancel_check,
+                                           allow_auto_source=False)
+        return None
+
+    def _pf_download_track_direct(self, track, cancel_check=None):
+        """Прямая скачка с СВОЕГО источника (без подмен). Путь | None."""
         try:
             source = track.get("source")
             if source in ("local", "stream", None):
@@ -7195,10 +7370,12 @@ class LRed:
         var_loop = tk.BooleanVar(value=self.loop_enabled)
         var_rec = tk.BooleanVar(value=self.recommend_on_end)
         var_fb = tk.BooleanVar(value=self.fallback_enabled)
+        var_as = tk.BooleanVar(value=self.auto_source)      # v1.4.5 авто-источник
         var_resume = tk.BooleanVar(value=self.resume_enabled)   # v1.3.29: ⏵ возобновление
         for var, label in ((var_loop, self.t("set_loop")),
                            (var_rec, self.t("set_rec")),
                            (var_fb, self.t("set_fb")),
+                           (var_as, self.t("set_auto_source")),
                            (var_resume, self.t("set_resume"))):
             dlg(tk.Checkbutton(win, text=label, variable=var, bg=COLORS["bg"], fg=COLORS["fg"],
                            selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
@@ -7463,6 +7640,8 @@ class LRed:
             self.loop_enabled = bool(var_loop.get())
             self.recommend_on_end = bool(var_rec.get())
             self.fallback_enabled = bool(var_fb.get())
+            # v1.4.5: опция «Авто-источник» применяется сразу к следующему треку
+            self.auto_source = bool(var_as.get())
             try:
                 self.fallback_limit = max(1, min(10, int(var_limit.get())))
             except Exception:
@@ -7473,6 +7652,7 @@ class LRed:
                 "shuffle": self.shuffle_mode,   # 🔀 кнопка перемешивания — не затирается (v1.3.29)
                 "recommend_on_end": self.recommend_on_end,
                 "fallback_enabled": self.fallback_enabled,
+                "auto_source": self.auto_source,
                 "fallback_limit": self.fallback_limit,
             }
             # ⏵ возобновление (v1.3.29): галочка применяется сразу;
@@ -7512,7 +7692,7 @@ class LRed:
                 threading.Thread(target=self._sc_reinit_worker, args=(sc_cid or None,), daemon=True).start()
             self._apply_icon_mode()
             log_info(f"[SETTINGS] loop={self.loop_enabled} repeat={self.repeat_one} rec={self.recommend_on_end} "
-                     f"fb={self.fallback_enabled} limit={self.fallback_limit} shuffle={self.shuffle_mode} "
+                     f"fb={self.fallback_enabled} as={self.auto_source} limit={self.fallback_limit} shuffle={self.shuffle_mode} "
                      f"resume={self.resume_enabled} icons={self.icon_mode} "
                      f"theme={self.theme_key} "
                      f"yt18={self.yt18_enabled} cookies={'да' if self.yt_cookies else 'нет'} "

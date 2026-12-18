@@ -99,7 +99,7 @@ def shot(name):
     root.update()
     path = f"/tmp/render/theme_{name}.png"
     from PIL import ImageGrab
-    img = ImageGrab.grab(xdisplay=":99")
+    img = ImageGrab.grab(xdisplay=os.environ.get("DISPLAY", ":98"))
     img.save(path)
     print("saved", path, img.size)
 

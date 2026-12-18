@@ -138,7 +138,10 @@ c_artist, c_title, c_dur, c_audio = mp._lyrics_fetcher.calls[0]
 check("фетч получил артиста/тайтл", c_artist == "Тест Артист" and c_title == "Тестовая песня")
 check("фетч получил длительность из плеера", abs(c_dur - 24.0) < 0.5, str(c_dur))
 check("строки отрисованы", len(mp.lyrics_panel._chunks) >= len(LYRICS), str(len(mp.lyrics_panel._chunks)))
-check("статус «синхронизировано»", "синхронизировано" in mp.lyrics_panel.lbl_state.cget("text"))
+check("статус «синхронизировано» + источник",
+      "Синхронизировано" in mp.lyrics_panel.lbl_state.cget("text")
+      and "LRCLIB" in mp.lyrics_panel.lbl_state.cget("text"),
+      mp.lyrics_panel.lbl_state.cget("text"))
 
 # --- 6. тик позиции подсвечивает текущую строку ---
 mp.player.position = 9.0

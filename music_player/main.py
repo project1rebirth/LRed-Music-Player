@@ -147,7 +147,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.2"
+VERSION = "1.4.4"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -442,8 +442,8 @@ I18N = {
         "lyrics_title": "Текст песни",
         "lyrics_shift_hint": "Синхронизация текста (±0.5 с)",
         "lyrics_loading": "Ищем текст...",
-        "lyrics_state_synced": "LRCLIB • синхронизировано",
-        "lyrics_state_plain": "LRCLIB • без таймингов",
+        "lyrics_state_synced": "Синхронизировано",
+        "lyrics_state_plain": "Без таймингов",
         "lyrics_state_local": "Локальный .lrc • синхронизировано",
         "lyrics_state_local_plain": "Локальный файл • без таймингов",
         "lyrics_state_instrumental": "Инструментал — слов нет",
@@ -719,8 +719,8 @@ I18N = {
         "lyrics_title": "Lyrics",
         "lyrics_shift_hint": "Lyrics sync (±0.5 s)",
         "lyrics_loading": "Searching lyrics...",
-        "lyrics_state_synced": "LRCLIB • time-synced",
-        "lyrics_state_plain": "LRCLIB • unsynced",
+        "lyrics_state_synced": "Time-synced",
+        "lyrics_state_plain": "Unsynced",
         "lyrics_state_local": "Local .lrc • time-synced",
         "lyrics_state_local_plain": "Local file • unsynced",
         "lyrics_state_instrumental": "Instrumental — no words",

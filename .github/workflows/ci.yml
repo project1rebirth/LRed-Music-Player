@@ -68,6 +68,7 @@ jobs:
             test_history.py \
             test_themes_units.py \
             test_lyrics_units.py \
+            test_lyrics_sources.py \
             test_lyrics_ui.py \
             test_lyrics_mid_open.py \
             test_lyrics_honest.py \

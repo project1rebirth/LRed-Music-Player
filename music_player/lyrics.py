@@ -2,10 +2,21 @@
 Текст песни как в Spotify (v1.3.18) — синхронизированные строки, подсвеченные
 по ходу песни, с кликом-перемоткой.
 
-Откуда текст:
+Откуда текст — фоллбэк-цепочка v1.4.4 (авто: у первоначального нет — берём
+у следующего):
   1) сайдкар .lrc/.txt рядом с файлом трека (song.mp3.lrc или song.lrc);
   2) LRCLIB.net — открытый API синхронизированных текстов, без ключей;
-  3) plain-текст (без таймингов) — показывается прокруткой без подсветки.
+  3) NetEase Cloud Music (music.163.com) — огромная база CJK и русской сцены,
+     синхронизированные .lrc без ключей;
+  4) Lyrics.ovh — plain-текст (без таймингов), без ключей;
+  5) plain-текст показывается прокруткой без подсветки.
+
+Правила цепочки: синхрон/инструментал = финальный ответ (лучше не бывает —
+остальные источники не опрашиваем); plain запоминаем и продолжаем попытки,
+чтобы поднять результат до синхрона; ошибка сети одного источника не роняет
+цепочку. «Текст не найден» честное: хотя бы один источник должен ответить
+«проверил — нет», иначе (все упали) — «сеть недоступна» и без негативного
+кэша.
 
 Кэш: cache/lyrics/<md5(artist|title)>.json — тексты не меняются, TTL не нужен.
 Негативный результат («не найдено») кэшируется ТОЛЬКО в памяти на 10 минут,
@@ -34,14 +45,32 @@ from tkinter import ttk
 from themes import COLORS  # живой словарь темы, мутируется apply_theme()
 from utils import log_error, CACHE_DIR
 
-VERSION_TXT = "1.3.27"
+VERSION_TXT = "1.4.4"
 # LRCLIB просит честный User-Agent с контактом (их etiquette для клиентов):
 # заодно это страховка от будущих анти-бот фильтров по «анонимным» UA.
 USER_AGENT = (f"LRed/{VERSION_TXT} (desktop player; low-end friendly; "
               "+https://github.com/project1rebirth/LRed-Music-Player)")
 LRCLIB_GET = "https://lrclib.net/api/get"
 LRCLIB_SEARCH = "https://lrclib.net/api/search"
+# v1.4.4: фоллбэк-источники (порядок = приоритет; оба без ключей):
+NETEASE_SEARCH = "https://music.163.com/api/search/get"
+NETEASE_LYRIC = "https://music.163.com/api/song/lyric"
+NETEASE_HEADERS = {"Referer": "https://music.163.com"}
+# NetEase ищет ОЧЕНЬ размыто (на любой запрос найдёт «что-то»): без привязки
+# по длительности панель показала бы чужой текст вместо честного «текста нет»
+NETEASE_DURATION_TOL = 15.0  # сек — допускаем ремастеринг, но не чужую песню
+LYRICSOVH_API = "https://api.lyrics.ovh/v1"
 HTTP_TIMEOUT = 10
+
+# имена источников в результатах fetch() (попадают в кэш и в шапку панели)
+SOURCE_LRCLIB = "lrclib"
+SOURCE_NETEASE = "netease"
+SOURCE_LYRICSOVH = "lyrics.ovh"
+SOURCE_LABELS = {
+    SOURCE_LRCLIB: "LRCLIB",
+    SOURCE_NETEASE: "NetEase",
+    SOURCE_LYRICSOVH: "Lyrics.ovh",
+}
 NEG_TTL = 600  # сек — сколько помним «текста нет», чтобы не ходить в сеть повторно
 
 # Подсветка строки сработает на LEAD секунд РАНЬШЕ её метки: LRC-тайминги
@@ -262,14 +291,19 @@ class LyricsFetcher:
         return None
 
     # ---------- LRCLIB ----------
-    def _http_json(self, url, params):
+    def _http_json(self, url, params=None, headers=None):
         """GET с одним ретраем: на флэпах домашней сети (DNS/роутер/Wi-Fi)
         единственный повтор через 0.5 с спасает от ложного «сеть недоступна».
-        4xx не ретраим (лимит/нет трека — это ответ, а не сбой), 5xx — ретраим."""
-        qs = urllib.parse.urlencode(params)
+        4xx не ретраим (лимит/нет трека — это ответ, а не сбой), 5xx — ретраим.
+        v1.4.4: params=None (GET без query — Lyrics.ovh) и headers (NetEase
+        просит Referer)."""
+        qs = urllib.parse.urlencode(params) if params else ""
+        full = f"{url}?{qs}" if qs else url
+        hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        if headers:
+            hdrs.update(headers)
         for attempt in (1, 2):
-            req = urllib.request.Request(f"{url}?{qs}", headers={
-                "User-Agent": USER_AGENT, "Accept": "application/json"})
+            req = urllib.request.Request(full, headers=hdrs)
             try:
                 with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
                     return json.loads(resp.read().decode("utf-8", "replace"))
@@ -283,7 +317,7 @@ class LyricsFetcher:
                 if attempt == 1:
                     time.sleep(0.5)
                     continue
-                raise NetworkError(f"LRCLIB недоступен: {reason}") from e
+                raise NetworkError(f"Источник недоступен: {reason}") from e
 
     def _result_from_item(self, item):
         if not isinstance(item, dict):
@@ -357,13 +391,142 @@ class LyricsFetcher:
             return pairs[0][1]
         return None
 
+    # ---------- NetEase (v1.4.4) ----------
+    def _result_netease(self, lrc_text):
+        """NetEase отдаёт LRC с таймингами или просто текст — приводим к общему виду."""
+        lines = parse_lrc(lrc_text or "")
+        if lines:
+            return {"kind": K_SYNCED, "lines": lines, "plain": None,
+                    "source": SOURCE_NETEASE, "instrumental": False}
+        text = str(lrc_text or "").strip()
+        if text:
+            return {"kind": K_PLAIN, "lines": [], "plain": text,
+                    "source": SOURCE_NETEASE, "instrumental": False}
+        return None
+
+    def _search_netease(self, artist, title, duration):
+        """NetEase Cloud Music: поиск песни -> её текст. Огромная база CJK и
+        русской сцены, синхронизированные .lrc, без ключей. Кандидат выбираем
+        по близости длительности (у NetEase она в мс). 400/404 = «нет трека»
+        (норма — идём дальше по цепочке), прочая сетевая боль — NetworkError."""
+        artist_c, title_c = clean_artist(artist), clean_title(title)
+        if not title_c:
+            return None
+        params = {"s": f"{artist_c} {title_c}".strip(), "type": 1, "limit": 10, "offset": 0}
+        try:
+            data = self._http_json(NETEASE_SEARCH, params, headers=NETEASE_HEADERS)
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 404):
+                return None
+            raise NetworkError(f"NetEase search HTTP {e.code}") from e
+        except urllib.error.URLError as e:
+            raise NetworkError(f"NetEase search недоступен: {e.reason}") from e
+        except json.JSONDecodeError as e:
+            raise NetworkError("NetEase search: битый JSON") from e
+        songs = ((data or {}).get("result") or {}).get("songs") or []
+        if not songs:
+            return None
+        best = songs[0]
+        if duration and duration > 20 and len(songs) > 1:
+            def _off(s):
+                try:
+                    return abs(float(s.get("duration") or 0) / 1000.0 - duration)
+                except (TypeError, ValueError):
+                    return 1e9
+            best = min(songs, key=_off)
+        if duration and duration > 20:
+            try:
+                off = abs(float(best.get("duration") or 0) / 1000.0 - duration)
+            except (TypeError, ValueError):
+                off = 1e9
+            if off > NETEASE_DURATION_TOL:
+                # размытая выдача нашла чужую песню — честнее считать «не нашёл»,
+                # чтобы цепочка ушла дальше (Lyrics.ovh / «текста нет»)
+                return None
+        sid = best.get("id")
+        if not sid:
+            return None
+        try:
+            data = self._http_json(NETEASE_LYRIC,
+                                   {"id": sid, "lv": -1, "tv": -1, "kv": -1},
+                                   headers=NETEASE_HEADERS)
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 404):
+                return None
+            raise NetworkError(f"NetEase lyric HTTP {e.code}") from e
+        except urllib.error.URLError as e:
+            raise NetworkError(f"NetEase lyric недоступен: {e.reason}") from e
+        except json.JSONDecodeError as e:
+            raise NetworkError("NetEase lyric: битый JSON") from e
+        return self._result_netease(((data or {}).get("lrc") or {}).get("lyric"))
+
+    # ---------- Lyrics.ovh (v1.4.4) ----------
+    def _search_lyricsovh(self, artist, title, duration=None):
+        """Lyrics.ovh: простой plain-текст без таймингов, без ключей. Последний
+        в цепочке: покрытие уже, чем у LRCLIB/NetEase, зато другой бэкенд —
+        находит то, что первые два упустили. 404 = «текста нет» (норма)."""
+        artist_c, title_c = clean_artist(artist), clean_title(title)
+        if not artist_c or not title_c:
+            return None
+        url = (f"{LYRICSOVH_API}/{urllib.parse.quote(artist_c, safe='')}"
+               f"/{urllib.parse.quote(title_c, safe='')}")
+        try:
+            data = self._http_json(url)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise NetworkError(f"Lyrics.ovh HTTP {e.code}") from e
+        except urllib.error.URLError as e:
+            raise NetworkError(f"Lyrics.ovh недоступен: {e.reason}") from e
+        except json.JSONDecodeError as e:
+            raise NetworkError("Lyrics.ovh: битый JSON") from e
+        text = str((data or {}).get("lyrics") or "").replace("\r\n", "\n").strip()
+        if not text:
+            return None
+        return {"kind": K_PLAIN, "lines": [], "plain": text,
+                "source": SOURCE_LYRICSOVH, "instrumental": False}
+
+    # ---------- фоллбэк-цепочка (v1.4.4) ----------
+    def _search_chain(self, artist, title, duration):
+        """LRCLIB -> NetEase -> Lyrics.ovh, авто: у первоначального нет —
+        переключаемся на следующий.
+
+        Синхрон/инструментал — финальный ответ (лучше не бывает, дальше не
+        ходим). Plain запоминаем как кандидата и продолжаем попытки: у
+        следующего источника может найтись синхрон — тогда поднимаем результат.
+        Ошибка сети одного источника не роняет цепочку — идём к следующему.
+        Возвращает (result|None, saw_not_found, had_error)."""
+        best = None
+        saw_not_found = False
+        had_error = False
+        for fn in (self._search_lrclib, self._search_netease, self._search_lyricsovh):
+            try:
+                res = fn(artist, title, duration)
+            except Exception as e:   # источник не роняет фетч целиком
+                log_error("Lyrics source", e)
+                had_error = True
+                continue
+            if res is None:
+                saw_not_found = True
+                continue
+            if res.get("kind") in (K_SYNCED, K_INSTRUMENTAL):
+                return res, saw_not_found, had_error
+            if best is None:         # первый plain — кандидат, идём дальше за синхроном
+                best = res
+        return best, saw_not_found, had_error
+
     # ---------- главный вход ----------
     def fetch(self, artist, title, duration=None, audio_path=None):
         """Результат вида
         {"kind": synced|plain|instrumental|none|error,
          "lines": [(sec, text)], "plain": str|None,
-         "source": local|lrclib|None, "instrumental": bool}
-        Никогда не бросает исключений (вызывается из worker-потока)."""
+         "source": local|lrclib|netease|lyrics.ovh|None, "instrumental": bool}
+        Никогда не бросает исключений (вызывается из worker-потока).
+
+        v1.4.4: сеть — это цепочка источников с авто-переключением; «текст не
+        найден» пишем в негативный кэш только если хотя бы один источник
+        честно ответил «проверил — нет», при «сеть лежала» — kind=error без
+        негативного кэша (сеть вернётся — попробуем снова)."""
         if not str(title or "").strip():
             return {"kind": K_NONE, "lines": [], "plain": None,
                     "source": None, "instrumental": False}
@@ -378,25 +541,28 @@ class LyricsFetcher:
         cached = self._cache_get(key)
         if cached:
             return cached
-        # 3) сеть
+        # 3) сеть: фоллбэк-цепочка источников
         try:
-            res = self._search_lrclib(artist, title, duration)
-        except Exception as e:
+            res, saw_not_found, had_error = self._search_chain(artist, title, duration)
+        except Exception as e:   # страховка: цепочка уже ловит по источникам
             log_error("Lyrics fetch", e)
             return {"kind": K_ERROR, "lines": [], "plain": None,
                     "source": None, "instrumental": False}
         if res:
             self._cache_put(key, res)
             return res
-        with self._lock:
-            self._neg[key] = time.time()
-            # v1.3.30-фикс: _neg раньше рос безгранично — чистим протухшие
-            # записи при добавлении, чтобы за долгую сессию не раздувать ОЗУ
-            if len(self._neg) > 256:
-                now = time.time()
-                self._neg = {k: ts for k, ts in self._neg.items()
-                             if now - ts < NEG_TTL}
-        return {"kind": K_NONE, "lines": [], "plain": None,
+        if saw_not_found:
+            with self._lock:
+                self._neg[key] = time.time()
+                # v1.3.30-фикс: _neg раньше рос безгранично — чистим протухшие
+                # записи при добавлении, чтобы за долгую сессию не раздувать ОЗУ
+                if len(self._neg) > 256:
+                    now = time.time()
+                    self._neg = {k: ts for k, ts in self._neg.items()
+                                 if now - ts < NEG_TTL}
+            return {"kind": K_NONE, "lines": [], "plain": None,
+                    "source": None, "instrumental": False}
+        return {"kind": K_ERROR, "lines": [], "plain": None,
                 "source": None, "instrumental": False}
 
 
@@ -431,6 +597,7 @@ class LyricsPanel(tk.Frame):
         self._plain = None
         self._kind = K_NONE
         self._source = None
+        self._source_label = None   # «NetEase»/«Lyrics.ovh» в шапке (v1.4.4)
         self._chunks = []           # [(y_center, canvas_id, role)]
         self._cur = -1
         self._pill = None
@@ -548,6 +715,8 @@ class LyricsPanel(tk.Frame):
         self._times = []
         self._plain = None
         self._cur = -1
+        self._source = None
+        self._source_label = None
         self._state_key = key
         self._set_state_text()
         self._rebuild_content()
@@ -574,6 +743,9 @@ class LyricsPanel(tk.Frame):
             K_ERROR: "lyrics_state_error",
         }.get(self._kind, "lyrics_state_none")
         self._state_key = key
+        # v1.4.4: в шапке видно, ЧЕЙ источник сработал («• NetEase»):
+        # фоллбэк-цепочка может отдать текст не от LRCLIB
+        self._source_label = SOURCE_LABELS.get(self._source or "")
         self._set_state_text()
         self._rebuild_content()
         # v1.3.38-фикс: подсветка появляется НЕ дожидаясь тика UI (250 мс):
@@ -671,7 +843,10 @@ class LyricsPanel(tk.Frame):
             self.update_position(self._last_pos)
 
     def _set_state_text(self):
-        self.lbl_state.configure(text=self._t(self._state_key))
+        txt = self._t(self._state_key)
+        if self._source_label and self._kind in (K_SYNCED, K_PLAIN):
+            txt = f"{txt} • {self._source_label}"
+        self.lbl_state.configure(text=txt)
 
     def _line_index_at(self, pos):
         """Индекс строки, которая сейчас поёт: последняя с t <= pos.

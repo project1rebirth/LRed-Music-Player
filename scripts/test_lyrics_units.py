@@ -199,6 +199,15 @@ port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 orig_get, orig_search = LY.LRCLIB_GET, LY.LRCLIB_SEARCH
+# v1.4.4: герметичность — новые фоллбэк-источники цепочки (NetEase, Lyrics.ovh)
+# не должны ходить в реальную сеть из офлайн-стенда; мёртвые порты дают
+# NetworkError, счётные проверки ниже их не считают. Фоллбэк-семантика цепочки
+# тестируется отдельным стендом test_lyrics_sources.py
+orig_ne_search, orig_ne_lyric, orig_ovh = (LY.NETEASE_SEARCH, LY.NETEASE_LYRIC,
+                                           LY.LYRICSOVH_API)
+LY.NETEASE_SEARCH = "http://127.0.0.1:1/ne/search"
+LY.NETEASE_LYRIC = "http://127.0.0.1:1/ne/lyric"
+LY.LYRICSOVH_API = "http://127.0.0.1:1/ovh"
 LY.LRCLIB_GET = f"http://127.0.0.1:{port}/api/get"
 LY.LRCLIB_SEARCH = f"http://127.0.0.1:{port}/api/search"
 
@@ -277,6 +286,8 @@ check("сеть лежит: не висим дольше ~HTTP_TIMEOUT", time.ti
       f"{time.time()-t0:.1f}s")
 
 LY.LRCLIB_GET, LY.LRCLIB_SEARCH = orig_get, orig_search
+LY.NETEASE_SEARCH, LY.NETEASE_LYRIC, LY.LYRICSOVH_API = (orig_ne_search,
+                                                         orig_ne_lyric, orig_ovh)
 srv.shutdown(); srv2.shutdown(); srv3.shutdown()
 
 # v1.3.25: ретрай — 503 на первый GET, успех на второй (флэп домашней сети)
@@ -306,9 +317,9 @@ res = fn8.fetch("Artist", "Song", duration=24.0)
 check("v1325: 503 затем успех -> ретрай спасает",
       res["kind"] == "synced" and len(res["lines"]) == 2, str(res.get("kind")))
 check("v1325: ретрай сделал ровно 2 GET", flap["get_hits"] == 2, str(flap["get_hits"]))
-check("v1325: UA несёт контакт проекта", "github.com/project1rebirth" in LY.USER_AGENT,
+check("v1444: UA несёт контакт проекта", "github.com/project1rebirth" in LY.USER_AGENT,
       LY.USER_AGENT[:90])
-check("v1325: версия UA синхронизирована", LY.VERSION_TXT == "1.3.27", LY.VERSION_TXT)
+check("v1444: версия UA синхронизирована", LY.VERSION_TXT == "1.4.4", LY.VERSION_TXT)
 srv4.shutdown()
 
 # пустой тайтл — сразу none, без сети

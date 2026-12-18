@@ -74,6 +74,34 @@ for kind, txt in [("none", "lyrics_state_none"), ("error", "lyrics_state_error")
     check(f"{kind}: сообщение отрисовано", len(panel.canvas.find_all()) == 1 and
           t(txt) in panel.lbl_state.cget("text"), panel.lbl_state.cget("text"))
 
+# --- v1.4.4: подпись источника в шапке («Синхронизировано • NetEase») ---
+panel.set_result({"kind": "synced", "lines": LINES, "plain": None,
+                  "source": "netease", "instrumental": False})
+pump(0.1)
+lbl = panel.lbl_state.cget("text")
+check("v1444: NetEase в шапке (synced)",
+      "NetEase" in lbl and t("lyrics_state_synced") in lbl, lbl)
+panel.set_result({"kind": "plain", "lines": [], "plain": "текст", "source": "lyrics.ovh",
+                  "instrumental": False})
+pump(0.1)
+lbl = panel.lbl_state.cget("text")
+check("v1444: Lyrics.ovh в шапке (plain)",
+      "Lyrics.ovh" in lbl and t("lyrics_state_plain") in lbl, lbl)
+panel.set_result({"kind": "synced", "lines": LINES, "plain": None,
+                  "source": "lrclib", "instrumental": False})
+pump(0.1)
+check("v1444: LRCLIB в шапке", "LRCLIB" in panel.lbl_state.cget("text"),
+      panel.lbl_state.cget("text"))
+panel.set_result({"kind": "synced", "lines": LINES, "plain": None, "source": "local",
+                  "instrumental": False})
+pump(0.1)
+lbl = panel.lbl_state.cget("text")
+check("v1444: локальный без чужой подписи",
+      "NetEase" not in lbl and "Lyrics.ovh" not in lbl and "LRCLIB" not in lbl, lbl)
+panel.set_message("lyrics_loading"); pump(0.1)
+check("v1444: после set_message подпись источника сброшена",
+      "NetEase" not in panel.lbl_state.cget("text"))
+
 # --- synced: подсветка ---
 panel.set_result({"kind": "synced", "lines": LINES, "plain": None,
                   "source": "lrclib", "instrumental": False})

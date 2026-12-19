@@ -1,5 +1,10 @@
 # Winget manifests — Project1Rebirth.LRed
 
+> **Status:** version 1.4.5 is submitted — PR
+> [microsoft/winget-pkgs#511595](https://github.com/microsoft/winget-pkgs/pull/511595)
+> is under review. For future releases follow the "How to submit the PR"
+> steps below with a new version folder.
+
 Ready-to-submit manifests for the Microsoft community package repository
 ([microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)). The folder
 `manifests/p/Project1Rebirth/LRed/1.4.5/` contains all three files the repository

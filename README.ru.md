@@ -17,7 +17,7 @@
 - **Linux ARM64** (Raspberry Pi 5 и другие SBC): `LRed_v*_linux_arm64_portable.tar.gz` — так же.
 - **macOS Apple Silicon (M1–M4)**: `LRed_v*_mac_arm64.zip` — распаковать `LRed.app`. Сборка без подписи: если macOS блокирует запуск — `xattr -cr LRed.app` или правый клик → «Открыть».
 - **macOS Intel**: `LRed_v*_mac_x86_64.zip` — то же самое.
-- **Через winget**: `winget install Project1Rebirth.LRed` — манифесты готовы в [`packaging/winget/`](packaging/winget/README.md); PR в winget-pkgs — комьюнити-сабмит (см. этот файл: отправка за 5 минут).
+- **Через winget**: `winget install Project1Rebirth.LRed` — пакет отправлен в репозиторий Microsoft, PR на ревью: [microsoft/winget-pkgs#511595](https://github.com/microsoft/winget-pkgs/pull/511595).
 
 ### GitHub качается часами? Зеркало ускорит в разы
 

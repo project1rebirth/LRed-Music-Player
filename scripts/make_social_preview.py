@@ -89,7 +89,7 @@ def main():
               fill=WHITE)
 
     f_sub = font(F_REG, 36)
-    draw.text((64, 236), "LowRamed — лёгкий музыкальный плеер для слабых ПК — 2–4 ГБ ОЗУ",
+    draw.text((64, 236), "Lightweight music player for low-end PCs — runs on 2 GB RAM",
               font=f_sub, fill=GREY)
 
     f_chip = font(F_REG, 25)
@@ -101,9 +101,9 @@ def main():
     draw_chips(draw, sources, 320, F_REG, 25)
 
     features = [
-        ("Синхронный текст как в Spotify", CYAN), ("9 тем", MAGENTA),
-        ("Эквалайзер", CYAN), ("Рекомендации", MAGENTA),
-        ("Повтор трека", CYAN), ("Portable EXE", MAGENTA),
+        ("Spotify-style synced lyrics", CYAN), ("EQ + Speed/Pitch", MAGENTA),
+        ("9 themes", CYAN), ("Track radio", MAGENTA),
+        ("Auto-source download", CYAN), ("Portable EXE", MAGENTA),
     ]
     draw_chips(draw, features, 400, F_REG, 25)
 
@@ -114,7 +114,7 @@ def main():
     draw.text((64, 542), "github.com/project1rebirth/LRed-Music-Player",
               font=f_url, fill=WHITE)
     f_note = font(F_REG, 21)
-    note = "8 источников • 0 API-ключей"
+    note = "8 sources • 0 API keys"
     nw = draw.textbbox((0, 0), note, font=f_note)[2]
     # не даём заметке наехать на ссылку: если тесно — прячем заметку
     url_w = draw.textbbox((0, 0), "github.com/project1rebirth/LRed-Music-Player",

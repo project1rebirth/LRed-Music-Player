@@ -12,7 +12,7 @@
 
 ## Download (no installation)
 
-- **Windows 10/11 (64-bit)**: zip or .7z from the [latest release](https://github.com/project1rebirth/LRed-Music-Player/releases/latest) — unzip, run `LRed.exe`. No Python, no ffmpeg needed.
+- **Windows 10/11 (64-bit)**: zip or .7z from the [latest release](https://github.com/project1rebirth/LRed-Music-Player/releases/latest) — unzip, run `LRed.exe`. No Python, no ffmpeg needed. The build is **unsigned** (code-signing certificates cost money; the project is free): if SmartScreen shows "Windows protected your PC" — "More info" → "Run anyway". The zip includes `README_FIRST.txt` explaining this in plain words, including why antivirus may false-flag the bundled yt-dlp/ffmpeg.
 - **Linux x86_64** (glibc 2.35+: Ubuntu 22.04+/Debian 12+/Fedora 36+/Arch): `LRed_v*_linux64_portable.tar.gz` — `tar xzf LRed_*.tar.gz && ./LRed/LRed`.
 - **Linux ARM64** (Raspberry Pi 5 etc.): `LRed_v*_linux_arm64_portable.tar.gz` — same.
 - **macOS Apple Silicon (M1–M4)**: `LRed_v*_mac_arm64.zip` — unpack `LRed.app`. Build is unsigned: if macOS blocks it — `xattr -cr LRed.app` or right-click → Open.
@@ -65,7 +65,11 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 
 ## Features
 
-- **8 audio sources, zero API keys** — SoundCloud, Bandcamp, YouTube, Deezer (30-sec previews), iTunes (30-sec previews), Audius, HearThis.at (remixes/bootlegs), ccMixter (Creative Commons remixes). Search hits them all at once; dedupe kills double entries (v1.4.1).
+- **Gapless (v1.4.6)** — an optional toggle in ⚙ (off by default — the audio behavior never changes silently): the next track of the queue is pre-fetched into cache in the background and handed to the mixer's native queue, so it starts **without a pause** at the exact end of the current one. Linear queue and loop; with Speed/Pitch/EQ or in shuffle — the usual switch (honestly documented in the setting itself).
+- **Download button in the top-right (v1.4.6)** — one click next to the search: save the playing (or selected) track to disk with tags and cover, toggle the auto-source option right in the menu, open the audio-cache folder, see the cache size. No digging through context menus.
+- **Last.fm scrobbling (v1.4.6)** — connect once in ⚙ (the standard browser-approval flow), then every track is scrobbled by the official Last.fm rule (≥ 30 s AND ≥ half the track or 4 min); "now playing" updates on track start. Works across gapless switches too; half-heard previews are never scrobbled.
+- **30-second previews are honest now (v1.4.6)** — Deezer and iTunes moved to the bottom of the source list (they are the only preview-only sources and read like "primary" at the top), preview rows are marked `•30s` in the duration column, the status line says the full version lives on other sources, and a once-per-session dialog explains it in plain words.
+- **8 audio sources, zero API keys** — SoundCloud, Bandcamp, YouTube, Audius, HearThis.at (remixes/bootlegs), ccMixter (Creative Commons remixes) + Deezer and iTunes (30-sec previews, at the bottom of the list). Search hits them all at once; dedupe kills double entries (v1.4.1).
 - **Auto-source downloads (v1.4.5)** — a toggle in ⚙ (on by default): when a track can't be downloaded from its source (18+, geo-block, hiccup), the player finds the **same song** (artist + title, duration within tolerance) on another source and pulls it from there — chain SoundCloud → Audius → HearThis → YouTube, no loops, no dupes; the queue row honestly shows the swap. "Save to disk" export uses it too.
 - **Spotify-style synced lyrics (v1.4.4)** — the current line is highlighted in time with the vocals. Multi-provider chain with **automatic fallback**: **LRCLIB → NetEase → Lyrics.ovh** — if the first provider has no text for this track, the player switches to the next one by itself (synced wins; a plain result is upgraded to synced if a later provider has one). The panel header shows whose source fired ("Synced • NetEase"). Click a line to seek, ±0.5 s calibration, auto-scroll with manual mode, local .lrc/.txt supported.
 - **Speed & pitch + equalizer in one window (v1.4.2)** — the sliders button in the transport row opens a persistent window: **EQ** (presets Off/Bass/Vocal/Rock/Electro/V-shape/Custom + low/mid/high sliders) and **Speed & tone** (0.75x–1.5x, −6..+6 semitones, echo — Nightcore and Slowed+Reverb presets). Switching a preset never restarts the track; position, pause and the lyrics timeline stay in place (the player rescales the playback position). Everything runs through the built-in ffmpeg — nothing to install.
@@ -92,11 +96,11 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 | SoundCloud | Full tracks | ✅ client_id parsed automatically (or set in ⚙) |
 | Bandcamp | Full tracks | ✅ Search via autocomplete_elastic |
 | YouTube | Full tracks | ✅ yt-dlp in a separate process, incl. 18+ via cookies |
-| Deezer | 30-sec previews | ✅ Public API |
-| iTunes | 30-sec previews | ✅ Public API |
 | Audius | Full tracks | ✅ Decentralized, host registry api.audius.co |
 | HearThis | Full tracks (remixes) | ✅ Public API v2 |
 | ccMixter | Full tracks (CC remixes) | ✅ Public API |
+| Deezer | 30-sec previews | ✅ Public API |
+| iTunes | 30-sec previews | ✅ Public API |
 
 ## Why it is cheap on low-end hardware
 

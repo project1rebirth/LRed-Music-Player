@@ -268,6 +268,8 @@ import main as M
 # глушим модальные диалоги
 M.messagebox.showerror = lambda *a, **k: None
 M.messagebox.showwarning = lambda *a, **k: None
+# v1.4.6: превью-диалог (Deezer/iTunes) тоже модальный — под Xvfb блокирует pump
+M.messagebox.showinfo = lambda *a, **k: None
 M.messagebox.askyesno = lambda *a, **k: False
 
 class FakeSC:

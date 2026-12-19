@@ -161,7 +161,9 @@ root.update()
 check("выдача: строка в дереве", len(mp.tree.get_children()) == 1)
 row = mp.tree.get_children()[0]
 vals = mp.tree.item(row, "values")
-check("выдача: колонки на месте", str(vals[3]) == "5:20" and str(vals[4]) == "iT", str(vals))
+# v1.4.6: iTunes — превью-источник, в колонке длительности маркер «•30с»
+check("выдача: колонки на месте (+ маркер превью у iTunes)",
+      str(vals[3]) == "5:20 •30с" and str(vals[4]) == "iT", str(vals))
 
 # --- Окно «О треке» (метаданные подменяем — сеть не трогаем) ---
 mp.meta_fetcher.fetch = lambda *a, **k: {

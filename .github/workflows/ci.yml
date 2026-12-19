@@ -88,6 +88,9 @@ jobs:
             test_prefetch.py \
             check_py38_compat.py \
             test_export_track.py \
+            test_gapless.py \
+            test_lastfm.py \
+            test_features146.py \
             test_radio_chapters.py \
             test_progress_markers.py \
             smoke_picker.py \

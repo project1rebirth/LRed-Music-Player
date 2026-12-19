@@ -68,6 +68,10 @@ jobs:
       - name: Build portable EXE
         run: pyinstaller --noconfirm --clean packaging/music_player.spec
 
+      - name: README_FIRST (SmartScreen — подписи нет, это честно объясняем)
+        shell: pwsh
+        run: Copy-Item packaging/README_FIRST.txt dist/LRed/README_FIRST.txt
+
       - name: Pack portable folder (zip + 7z, максимальное сжатие — ассет качается быстрее)
         shell: pwsh
         run: |

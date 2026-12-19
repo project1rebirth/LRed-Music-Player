@@ -122,6 +122,9 @@ class AudioPlayer:
         self._session = requests.Session()
         self._current_file = None
         self.on_track_end = None  # колбэк при естественном завершении трека
+        # v1.4.6 gapless: колбэк в момент бесшовного перехода на файл из
+        # queue(). Вызывается в потоке прогресса — main сам уводит в _ui().
+        self.on_track_switched = None
         self._was_busy = False
         self.eq_enabled = False
         self.eq_preset = "Off"
@@ -137,6 +140,17 @@ class AudioPlayer:
         # Старый поток прогресса не должен вызывать on_track_end, если уже
         # начали играть другой трек (гонка «конец трека + ручной клик»).
         self._gen = 0
+        # v1.4.6 gapless: следующая очередь mixer.music.queue() —
+        # (файл, track_info, длительность_сек). None = очередь пуста.
+        # Сбрасывается в начале каждого play_file/play_url/stop и при смене
+        # файла микшером (детект в _track_progress).
+        self._queued_next = None
+        # Граница очереди: сброс mixer.get_pos() при busy=True. Пользовательский
+        # seek тоже даёт скачок позиции — отсекаем окном после seek().
+        self._seek_guard_until = 0.0
+        # Сколько секунд ТЕКУЩЕГО трека реально прозвучало (для скробблинга
+        # Last.fm и истории): заполняется в _track_progress на границе/конце.
+        self.last_played_seconds = 0.0
         # Файл БЕЗ EQ (исходник кэша): живая смена EQ подменяет его за играющий
         # файл без перекачки из сети.
         self._current_original = None
@@ -567,10 +581,46 @@ class AudioPlayer:
         except Exception as e:
             log_error("trim_cache", e)
 
+    def queue_next(self, file_path, track_info=None):
+        """v1.4.6 gapless: ставит следующий файл в очередь mixer.music.queue() —
+        SDL-mixer начинает его сам, без паузы в момент конца текущего трека.
+
+        Условия: что-то уже играет (mixer.music.load уже был), файл существует
+        и не маленький, эффекты скорости/тона ВЫКЛ (обработанный файл следующего
+        трека заранее не существует — бесшовность только у «чистого» пути).
+        Возвращает True/False. Очередь живёт до первого play_file/play_url/stop
+        (там mixer.music.load/unload её сбрасывает) или до срабатывания."""
+        try:
+            if self._queued_next is not None:
+                return False
+            if not self.is_playing or self.is_paused:
+                return False
+            if self.speed_enabled():
+                log_info("[GAPLESS] выключен: активны Speed/Pitch/EQ")
+                return False
+            if not file_path or not os.path.exists(file_path):
+                return False
+            if os.path.getsize(file_path) < 100 * 1024:
+                return False
+            mixer.music.queue(file_path)
+            duration = 0
+            try:
+                duration = self._get_duration(file_path, track_info or {})
+            except Exception:
+                duration = 0
+            self._queued_next = (file_path, dict(track_info or {}), duration)
+            log_info(f"[GAPLESS] очередь: {os.path.basename(file_path)}")
+            return True
+        except Exception as e:
+            log_error("queue_next", e)
+            self._queued_next = None
+            return False
+
     def play_file(self, file_path, track_info=None):
         """Локальный файл (YouTube кэш). Возвращает True/False."""
         try:
             self._gen += 1  # инвалидируем колбэки от предыдущего трека
+            self._queued_next = None  # v1.4.6: новая загрузка сбрасывает очередь gapless
             self._cleanup_current_file()
             if not file_path or not os.path.exists(file_path):
                 log_error("[ERROR] Локальный файл не найден")
@@ -631,6 +681,7 @@ class AudioPlayer:
         file_path = None
         try:
             self._gen += 1  # инвалидируем колбэки от предыдущего трека
+            self._queued_next = None  # v1.4.6: новая загрузка сбрасывает очередь gapless
             self._cleanup_current_file()
             if not url:
                 log_error("Пустой URL")
@@ -1160,18 +1211,51 @@ class AudioPlayer:
     def _track_progress(self, gen):
         self._was_busy = False
         ended_naturally = False
+        prev_raw = None  # v1.4.6: сырая позиция микшера — детект границы очереди
         while not self._stop_progress.is_set():
             if self.is_playing and not self.is_paused:
                 if mixer.music.get_busy():
                     self._was_busy = True
-                    self.position = mixer.music.get_pos() / 1000.0 * getattr(self, "_speed_rate_active", 1.0) + self._seek_offset
+                    raw = mixer.music.get_pos()  # мс без учёта скорости
+                    # v1.4.6 gapless: резкий сброс get_pos() при busy=True —
+                    # SDL-mixer перешёл на файл из queue() БЕЗ паузы. Пользовательский
+                    # seek даёт такой же скачок — отсекается окном _seek_guard_until.
+                    if (self._queued_next is not None and prev_raw is not None
+                            and raw < prev_raw - 500
+                            and time.time() >= self._seek_guard_until):
+                        qpath, qinfo, qdur = self._queued_next
+                        self._queued_next = None
+                        # сколько прозвучало предыдущего трека (сырое время в его
+                        # собственном темпе — скорость тут всегда 1, gapless
+                        # ставится только без эффектов)
+                        self.last_played_seconds = prev_raw / 1000.0
+                        self.current_track = qinfo
+                        self._current_file = qpath
+                        self._current_original = qpath
+                        self.duration = qdur or 0
+                        self._speed_rate_active = 1.0
+                        self._seek_offset = 0.0
+                        self.position = raw / 1000.0
+                        prev_raw = raw
+                        log_info("[GAPLESS] переход на файл из очереди")
+                        cb = getattr(self, "on_track_switched", None)
+                        if callable(cb):
+                            try:
+                                cb()
+                            except Exception as e:
+                                log_error("on_track_switched", e)
+                        continue
+                    self.position = raw / 1000.0 * getattr(self, "_speed_rate_active", 1.0) + self._seek_offset
+                    prev_raw = raw
                 else:
                     # Музыка не играет, но флаг is_playing ещё стоит и это не пауза —
                     # трек завершился сам. _was_busy отсекает паузу до старта и паузу.
                     if self._was_busy:
                         self.is_playing = False
                         self.is_paused = False
-                        self.position = 0
+                        if self._queued_next is None:
+                            self.position = 0
+                        self.last_played_seconds = self.position or self.last_played_seconds
                         ended_naturally = True
                         log_info("[PLAY] Трек завершен")
                         break
@@ -1204,6 +1288,7 @@ class AudioPlayer:
     def stop(self):
         try:
             self._stop_progress.set()
+            self._queued_next = None  # v1.4.6: очередь gapless умирает вместе с воспроизведением
             mixer.music.stop()
             mixer.music.unload()
             self.is_playing = False
@@ -1234,6 +1319,9 @@ class AudioPlayer:
             mixer.music.set_pos(new_pos / rate)
             self._seek_offset = new_pos - (mixer.music.get_pos() / 1000.0) * rate
             self.position = new_pos
+            # v1.4.6 gapless: скачок позиции после seek не есть переход очереди —
+            # детект границы очереди замолчит секунду после перемотки
+            self._seek_guard_until = time.time() + 1.0
             log_info(f"[PLAY] Перемотка на {new_pos:.1f} сек (offset={self._seek_offset:.2f}, rate={rate})")
         except Exception as e:
             log_error("Seek", e)

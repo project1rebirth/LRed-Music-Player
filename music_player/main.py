@@ -99,6 +99,7 @@ import re
 import json
 import queue
 import time
+import webbrowser
 import random
 import urllib.request
 import threading
@@ -156,11 +157,14 @@ SOURCES = (
     ("SoundCloud", "soundcloud", "SC"),
     ("Bandcamp", "bandcamp", "BC"),
     ("YouTube", "youtube", "YT"),
-    ("Deezer", "deezer", "DZ"),
-    ("iTunes", "itunes", "iT"),
     ("Audius", "audius", "AU"),
     ("HearThis", "hearthis", "HT"),   # ремиксы/бутлеги — «SoundCloud для ремиксов»
     ("ccMixter", "ccmixter", "CC"),    # целиком про ремиксы, Creative Commons
+    # v1.4.6: Deezer и iTunes — в самый низ. Это единственные источники,
+    # отдающие 30-секундные ПРЕВЬЮ вместо полного трека — вверху списка они
+    # читались как «основные», а ловили пользователя на обрезку.
+    ("Deezer", "deezer", "DZ"),
+    ("iTunes", "itunes", "iT"),
 )
 SOURCE_KEYS = tuple(k for _, k, _ in SOURCES)
 SOURCE_LABELS = {k: lbl for _, k, lbl in SOURCES}
@@ -401,6 +405,37 @@ I18N = {
         "set_rec": "Продолжать рекомендациями после конца списка",
         "set_fb": "Автопереход на следующий трек при ошибке (fallback)",
         "set_auto_source": "Авто-источник: если трек не качается, взять его же с другого (SoundCloud → Audius → HearThis → YouTube)",
+        # v1.4.6 gapless
+        "set_gapless": "Gapless — следующий трек без паузы (линейная очередь и цикл; со Speed/Pitch/EQ и в перемешивании — обычный переход)",
+        "gapless_switched": "• gapless",
+        # v1.4.6 превью 30с
+        "dur_preview": "{} •30с",
+        "auto_source_on": "Авто-источник: вкл",
+        "auto_source_off": "Авто-источник: выкл",
+        "preview_status": " {} • 30-сек. ПРЕВЬЮ — полная версия на других источниках",
+        "preview_dialog": "Deezer и iTunes отдают только 30-секундные превью — это ограничение сервисов, не плеера. Полный трек ищется на SoundCloud/Bandcamp/YouTube/Audius/HearThis/ccMixter.\n\nОкно показывается один раз за сессию; строки с превью помечены «•30с» в списке.",
+        "preview_title": "30-секундное превью",
+        # v1.4.6 кнопка скачивания
+        "tooltip_download": "Скачивание: сохранить трек на диск (с тегами и обложкой), авто-источник, папка кэша",
+        "dl_download": "Скачать играющий трек на диск…",
+        "dl_no_track": "Нет играющего или выбранного трека",
+        "dl_auto_source": "Авто-источник (докачать с другого источника)",
+        "dl_open_cache": "Открыть папку кэша",
+        "dl_cache_size": "Кэш аудио: {} MB",
+        "dl_downloaded": "Скачано: {}",
+        # v1.4.6 Last.fm
+        "lfm_header": "Last.fm скробблинг",
+        "lfm_status_on": "Подключено: {}",
+        "lfm_status_off": "Не подключено",
+        "lfm_status_nokeys": "Нужны API-ключи (config.json → lastfm: api_key, api_secret) — см. README",
+        "lfm_connect": "Подключить Last.fm…",
+        "lfm_check": "Я одобрил — проверить",
+        "lfm_disconnect": "Отключить",
+        "lfm_enabled": "Скробблинг включён",
+        "lfm_opening": "Last.fm: одобри доступ в браузере, затем «Я одобрил — проверить»",
+        "lfm_ok": "Last.fm: скробблинг включён для {}",
+        "lfm_fail": "Last.fm: не удалось — {}",
+        "lfm_off": "Last.fm: отключено",
         "set_fb_limit": "Лимит fallback-попыток подряд:",
         "set_ui": "Интерфейс",
         "set_icons": "Эмодзи-иконки (выкл. — простые символы)",
@@ -681,6 +716,37 @@ I18N = {
         "set_rec": "Continue with recommendations after the list ends",
         "set_fb": "Auto-skip to next track on error (fallback)",
         "set_auto_source": "Auto source: if a track fails to download, fetch the same one from another source (SoundCloud → Audius → HearThis → YouTube)",
+        # v1.4.6 gapless
+        "set_gapless": "Gapless — next track starts without a pause (linear queue & loop; with Speed/Pitch/EQ or shuffle — normal switch)",
+        "gapless_switched": "• gapless",
+        # v1.4.6 30s previews
+        "dur_preview": "{} •30s",
+        "auto_source_on": "Auto source: on",
+        "auto_source_off": "Auto source: off",
+        "preview_status": " {} • 30s PREVIEW — full version available on other sources",
+        "preview_dialog": "Deezer and iTunes only serve 30-second previews — that is a limitation of those services, not the player. The full track can be found on SoundCloud/Bandcamp/YouTube/Audius/HearThis/ccMixter.\n\nThis dialog shows once per session; preview rows are marked '•30s' in the list.",
+        "preview_title": "30-second preview",
+        # v1.4.6 download button
+        "tooltip_download": "Download: save the track to disk (with tags and cover), auto source, cache folder",
+        "dl_download": "Download the playing track to disk…",
+        "dl_no_track": "No playing or selected track",
+        "dl_auto_source": "Auto source (fetch from another source)",
+        "dl_open_cache": "Open cache folder",
+        "dl_cache_size": "Audio cache: {} MB",
+        "dl_downloaded": "Downloaded: {}",
+        # v1.4.6 Last.fm
+        "lfm_header": "Last.fm scrobbling",
+        "lfm_status_on": "Connected: {}",
+        "lfm_status_off": "Not connected",
+        "lfm_status_nokeys": "API keys required (config.json → lastfm: api_key, api_secret) — see README",
+        "lfm_connect": "Connect Last.fm…",
+        "lfm_check": "I approved — check",
+        "lfm_disconnect": "Disconnect",
+        "lfm_enabled": "Scrobbling enabled",
+        "lfm_opening": "Last.fm: approve access in the browser, then press 'I approved — check'",
+        "lfm_ok": "Last.fm: scrobbling enabled for {}",
+        "lfm_fail": "Last.fm: failed — {}",
+        "lfm_off": "Last.fm: disconnected",
         "set_fb_limit": "Fallback attempts in a row:",
         "set_ui": "Interface",
         "set_icons": "Emoji icons (off — plain symbols)",
@@ -1039,6 +1105,18 @@ class LRed:
         # v1.4.5: опция «Авто-источник» — если трек не скачивается со своего
         # источника, плеер ищет ту же песню на другом и качает оттуда.
         self.auto_source = bool(qcfg.get("auto_source", True))
+        # v1.4.6 gapless (опция, по умолчанию выкл — аудио-поведение не меняется молча)
+        self.gapless_enabled = bool(self.config.get("playback", {}).get("gapless", False))
+        # v1.4.6 Last.fm: ключи автора + сессия пользователя из config.json
+        _lfm = self.config.get("lastfm", {}) or {}
+        self._lfm_api_key = str(_lfm.get("api_key", "") or "")
+        self._lfm_api_secret = str(_lfm.get("api_secret", "") or "")
+        self._lfm_session = str(_lfm.get("session_key", "") or "")
+        self._lfm_username = str(_lfm.get("username", "") or "")
+        self._lfm_enabled = bool(_lfm.get("enabled", False)) and bool(self._lfm_session)
+        self._lfm_token = None          # токен в процессе авторизации
+        self._lfm_track_started = 0.0   # время начала играющего трека (правило Last.fm)
+        self._lfm_prev_track = None     # трек, который скробблится при переходе/конце
         try:
             self.fallback_limit = max(1, min(10, int(qcfg.get("fallback_limit", MAX_FALLBACK_DEPTH))))
         except Exception:
@@ -1259,6 +1337,8 @@ class LRed:
         self.root.bind("<Control-Shift-KeyPress>", self._hotkey_ctrl_any)
 
         self.player.on_track_end = self._on_track_end
+        # v1.4.6 gapless: бесшовный переход mixer на файл из queue()
+        self.player.on_track_switched = self._on_track_switched
 
         # ⏵ Возобновление (v1.3.29): если в прошлом запуске что-то играло —
         # карточка сразу показывает «Продолжить: …», ▶/Space стартует с
@@ -1730,6 +1810,12 @@ class LRed:
 
         self.search_btn = self._make_fa_btn(top, "", self.do_search, icon="search", isize=18, padx=8, pady=5)
         self.search_btn.pack(side=tk.LEFT, padx=(8, 0))
+
+        # v1.4.6: кнопка скачивания в правом верхнем углу поисковой строки —
+        # сохранить играющий/выбранный трек на диск + настройки скачивания
+        self.dl_btn = self._make_fa_btn(top, "", self._open_download_menu, icon="download", isize=18, padx=8, pady=5)
+        self.dl_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self._add_tooltip(self.dl_btn, "tooltip_download")
 
         list_frame = self._reg(tk.Frame(search_tab, bg=COLORS["bg_secondary"]), bg="bg_secondary")
         list_frame.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 6))
@@ -4120,6 +4206,11 @@ class LRed:
 
     def _on_track_end(self):
         """Трек закончился сам — работает нормальная очередь."""
+        # v1.4.6 Last.fm: сколько реально прозвучало — решает правило скроббла
+        played = float(getattr(self.player, "last_played_seconds", 0) or 0)
+        prev = getattr(self, "_lfm_prev_track", None)
+        started = getattr(self, "_lfm_track_started", 0.0)
+        self._lfm_scrobble_async(prev, played, started)
         self._ui(self._advance_queue)
 
     def _advance_queue(self):
@@ -4322,8 +4413,13 @@ class LRed:
         lbl_map = SOURCE_LABELS
         for i, t in enumerate(results, 1):
             lbl = lbl_map.get(t.get("source", ""), "?")
+            # v1.4.6: строки-превью (Deezer/iTunes) помечаются в колонке длительности,
+            # чтобы «3:45» у 30-секундного фрагмента не выглядел обманом
+            dur = t.get("duration_str", "0:00")
+            if t.get("source") in ("deezer", "itunes"):
+                dur = self.t("dur_preview", dur)
             heart = FA["fav_add"] if self.fav_mgr.is_favorite(t) else FA["fav_remove"]
-            self.tree.insert("", tk.END, values=(i, t["artist"], t["title"], t["duration_str"], lbl, heart),
+            self.tree.insert("", tk.END, values=(i, t["artist"], t["title"], dur, lbl, heart),
                              tags=(str(i-1), "even" if (i-1) % 2 == 0 else "odd"))
         if results:
             self.status_label.configure(
@@ -4553,9 +4649,15 @@ class LRed:
             self._ui(lambda: self.track_label.configure(text=track["title"][:70]))
             self._ui(lambda: self.artist_label.configure(text=self._artist_line(track)))
             self._ui(lambda s=source: self._set_source_badge(s, active=True))
-            self._ui_set_status(f"[{src_label}] ▶ {track['artist']} — {track['title'][:30]}... | Cache: {get_cache_size_mb()} MB")
+            # v1.4.6: у превью (Deezer/iTunes) в статусе честное предупреждение
+            preview_mark = self.t("preview_status", "") if source in ("deezer", "itunes") else ""
+            self._ui_set_status(f"[{src_label}] ▶ {track['artist']} — {track['title'][:30]}..."
+                                f"{preview_mark} | Cache: {get_cache_size_mb()} MB")
             self._ui(self._highlight_playing)
             self._ui(lambda: self.root.title(f"▶ {track['artist']} — {track['title'][:40]}"))
+            if source in ("deezer", "itunes"):
+                # предупреждение раз в сессию (диалог), каждый раз — суффикс в статусе выше
+                self._ui(self._preview_warn_dialog)
 
             # История прослушиваний (v1.3.22): записываем реально начавший играть
             # трек — семена ленты и исключение «уже услышанного». Потокобезопасно.
@@ -4568,6 +4670,16 @@ class LRed:
                     self.rec_feed.clear_cache()   # новая история = новая персонализация
             except Exception as e:
                 log_error("История: запись", e)
+
+            # v1.4.6 Last.fm: now playing + запоминаем начало для скроббла при конце
+            self._lfm_prev_track = dict(track)
+            self._lfm_track_started = time.time()
+            self._lastfm_now_playing(track)
+
+            # v1.4.6 gapless: пока играет текущий, в фоне готовим следующий
+            # (скачиваем в кэш и ставим в mixer.music.queue())
+            threading.Thread(target=self._gapless_prepare_next,
+                             args=(dict(track), seq), daemon=True).start()
 
             # ccMixter: API не отдаёт длительность — плеер добрал её ffmpeg-пробом.
             # Заполняем трек и строку списка (как у Bandcamp-elastic).
@@ -4644,6 +4756,283 @@ class LRed:
         except Exception as e:
             log_error(f"[{source.upper()}] Error", e)
             self._ui_set_status(f"[{source.upper()}] Error: {str(e)[:40]}")
+
+    # ============================================================
+    # v1.4.6: ПРЕВЬЮ 30С · GAPLESS · СКАЧИВАНИЕ · LAST.FM
+    # ============================================================
+    def _preview_warn_dialog(self):
+        """Раз-в-сессию диалог про 30-секундные превью Deezer/iTunes.
+        Вызывается только в GUI-потоке (через _ui)."""
+        if getattr(self, "_preview_warned", False):
+            return
+        self._preview_warned = True
+        try:
+            messagebox.showinfo(self.t("preview_title"), self.t("preview_dialog"),
+                                parent=self.root)
+        except Exception as e:
+            log_error("preview dialog", e)
+
+    # ---------- GAPLESS (v1.4.6) ----------
+    def _gapless_next_index(self):
+        """Индекс следующего трека для предзагрузки gapless. Линейная очередь
+        и цикл. В перемешивании и на повторе трека — None (порядок заранее
+        неизвестен); конец очереди с рекомендациями — тоже None (рекомендация
+        подбирается только по факту конца)."""
+        if self.repeat_one or self.shuffle_mode:
+            return None
+        if not self.current_results:
+            return None
+        nxt = self.current_track_idx + 1
+        if 0 <= nxt < len(self.current_results):
+            return nxt
+        if self.loop_enabled:
+            return 0
+        return None
+
+    def _gapless_prepare_next(self, track, seq):
+        """Фон (worker): скачать следующий трек очереди в кэш и поставить в
+        mixer.music.queue(). Всё отменяемо: смена трека/поиска/выключение
+        опции — cancel_check, а любые гонки с ручным кликом гасит _gen."""
+        try:
+            if not self.gapless_enabled:
+                return
+            idx = self._gapless_next_index()
+            if idx is None:
+                return
+            results = self.current_results
+            if not (0 <= idx < len(results)):
+                return
+            nxt = results[idx]
+            if self._track_key(nxt) in self._failed_keys:
+                return
+            path = self._pf_download_track(
+                nxt,
+                cancel_check=lambda: seq != self._play_seq or not self.gapless_enabled)
+            if not path or not os.path.exists(path):
+                return
+            if seq != self._play_seq:
+                return
+            if self.player.speed_enabled():
+                return  # за время скачивания включили Speed/Pitch — обычный переход
+            # queue() зовём в GUI-потоке: микшер трогать из двух потоков не нужно
+            self._ui(lambda p=path, t=dict(nxt): self.player.queue_next(p, t))
+        except Exception as e:
+            log_error("gapless prepare", e)
+
+    def _on_track_switched(self):
+        """(поток прогресса) mixer перешёл на файл из queue() — синхронизируем
+        очередь и UI. В Tk идём только через _ui."""
+        self._ui(self._on_track_switched_ui)
+
+    def _on_track_switched_ui(self):
+        """GUI-часть бесшовного перехода: индекс, карточка, статус, история,
+        текст/главы, Last.fm и подготовка следующего."""
+        try:
+            track = dict(self.player.current_track or {})
+            if not track:
+                return
+            # индекс в ТЕКУЩЕЙ выдаче: список мог смениться с момента queue()
+            key = self._track_key(track)
+            idx = None
+            for i, t in enumerate(self.current_results or []):
+                if self._track_key(t) == key:
+                    idx = i
+                    break
+            if idx is not None:
+                self.current_track_idx = idx
+            self._failed_keys.clear()
+            source = str(track.get("source", ""))
+            src_label = source[:2].upper()
+            self._set_play_icon(True)
+            self.track_label.configure(text=str(track.get("title", ""))[:70])
+            self.artist_label.configure(text=self._artist_line(track))
+            self._set_source_badge(source, active=True)
+            self._ui_set_status(f"[{src_label}] ▶ {track.get('artist', '')} — "
+                                f"{str(track.get('title', ''))[:30]}... "
+                                f"{self.t('gapless_switched')} | Cache: {get_cache_size_mb()} MB")
+            self.root.title(f"▶ {track.get('artist', '')} — {str(track.get('title', ''))[:40]}")
+            self._highlight_playing()
+            try:
+                self.hist_mgr.add(track)
+                if self.rec_feed is not None:
+                    self.rec_feed.clear_cache()
+            except Exception as e:
+                log_error("История: запись (gapless)", e)
+            # Last.fm: предыдущий услышан, новый — now playing
+            played = float(getattr(self.player, "last_played_seconds", 0) or 0)
+            prev = self._lfm_prev_track
+            started = self._lfm_track_started
+            self._lfm_prev_track = dict(track)
+            self._lfm_track_started = time.time()
+            self._lfm_scrobble_async(prev, played, started)
+            self._lastfm_now_playing(track)
+            # текст песни и главы нового трека
+            self._lyrics_on_track_start(track)
+            self._chapters_on_track_start(track)
+            # цепочка продолжается: готовим следующий за новым текущим
+            threading.Thread(target=self._gapless_prepare_next,
+                             args=(dict(track), self._play_seq), daemon=True).start()
+        except Exception as e:
+            log_error("gapless switched UI", e)
+
+    # ---------- КНОПКА СКАЧИВАНИЯ (v1.4.6) ----------
+    def _dl_current_track(self):
+        """Играющий трек; если ничего не играет — выбранный в списке строка."""
+        if 0 <= self.current_track_idx < len(self.current_results or []):
+            t = self.current_results[self.current_track_idx]
+            if isinstance(t, dict) and self.player.is_playing:
+                return t
+        sel = self.tree.selection()
+        if sel:
+            try:
+                idx = int(self.tree.item(sel[0]).get("tags", ["-1"])[0])
+                if 0 <= idx < len(self.current_results or []):
+                    return self.current_results[idx]
+            except Exception:
+                pass
+        if 0 <= self.current_track_idx < len(self.current_results or []):
+            return self.current_results[self.current_track_idx]
+        return None
+
+    def _dl_toggle_auto_source(self):
+        """Галка «Авто-источник» прямо в меню скачивания: мгновенно применяется
+        и пишется в конфиг (не дожидаясь «Сохранить» в ⚙)."""
+        self.auto_source = not self.auto_source
+        self.config.setdefault("queue", {})["auto_source"] = self.auto_source
+        save_config(self.config)
+        self._ui_set_status(self.t("auto_source_on" if self.auto_source else "auto_source_off"))
+
+    def _dl_open_cache(self):
+        """Открыть папку аудио-кэша штатными средствами ОС."""
+        path = self.player.cache_dir
+        try:
+            if os.name == "nt":
+                os.startfile(path)  # noqa: S606 — штатное открытие проводником
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as e:
+            log_error("open cache dir", e)
+            self._ui_set_status(f"{path}")
+
+    def _open_download_menu(self):
+        """Меню кнопки скачивания (правый верхний угол): сохранить трек,
+        авто-источник, папка кэша. Тема — как у контекстных меню."""
+        menu = tk.Menu(self.root, tearoff=0, bg=COLORS["bg_tertiary"],
+                       fg=COLORS["fg"], activebackground=COLORS["btn_hover"],
+                       activeforeground=COLORS["fg"], relief=tk.FLAT)
+        track = self._dl_current_track()
+        if track is not None:
+            name = f"{track.get('artist', '')} — {track.get('title', '')}"[:56]
+            menu.add_command(label=f"♪ {name}", state="disabled",
+                             background=COLORS["bg_tertiary"], foreground=COLORS["fg_secondary"])
+        menu.add_command(label=self.t("dl_download"),
+                         command=lambda: self._dl_download_current(track))
+        menu.add_separator()
+        menu.add_checkbutton(label=self.t("dl_auto_source"),
+                             onvalue=True, offvalue=False,
+                             variable=tk.BooleanVar(value=self.auto_source),
+                             command=self._dl_toggle_auto_source)
+        menu.add_command(label=self.t("dl_open_cache"), command=self._dl_open_cache)
+        menu.add_separator()
+        menu.add_command(label=self.t("dl_cache_size", get_cache_size_mb()),
+                         state="disabled",
+                         background=COLORS["bg_tertiary"], foreground=COLORS["fg_secondary"])
+        try:
+            menu.tk_popup(self.dl_btn.winfo_rootx(),
+                          self.dl_btn.winfo_rooty() + self.dl_btn.winfo_height() + 2)
+        finally:
+            menu.grab_release()
+
+    def _dl_download_current(self, track):
+        """«Скачать на диск» из меню: играет трек — экспортируем его; иначе
+        честный статус вместо тихого ничего."""
+        if track is None:
+            self._ui_set_status(self.t("dl_no_track"))
+            return
+        self._export_track_dialog(dict(track))
+
+    # ---------- LAST.FM (v1.4.6) ----------
+    def _lastfm_client(self, session=None):
+        """Клиент API или None, если авторские ключи не заданы."""
+        if not (self._lfm_api_key and self._lfm_api_secret):
+            return None
+        from lastfm import LastFMClient
+        return LastFMClient(self._lfm_api_key, self._lfm_api_secret,
+                            session if session is not None else self._lfm_session)
+
+    def _lastfm_now_playing(self, track):
+        """(worker) «Сейчас играет» в Last.fm — тихо, ошибки только в лог."""
+        if not self._lfm_enabled:
+            return
+        def worker():
+            client = self._lastfm_client()
+            if client is None or not client.authorized:
+                return
+            try:
+                client.update_now_playing(track.get("artist", ""),
+                                          track.get("title", ""),
+                                          album=track.get("album", ""),
+                                          duration_s=(track.get("duration") or 0) / 1000.0)
+            except Exception as e:
+                log_error("lastfm now playing", e)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _lfm_scrobble_async(self, track, played_s, started_at):
+        """Скроббл прослушанного трека по правилу Last.fm (>= 30с и половина
+        трека или 4 минуты). Фон; ошибки — в лог, не в лицо."""
+        if not self._lfm_enabled or not isinstance(track, dict):
+            return
+        duration_ms = track.get("duration") or 0
+        try:
+            from lastfm import should_scrobble
+            if not should_scrobble(played_s, duration_ms / 1000.0):
+                log_info(f"[LASTFM] не скробблится: played={played_s:.0f}s "
+                         f"of {duration_ms / 1000.0:.0f}s")
+                return
+        except Exception as e:
+            log_error("lastfm rule", e)
+            return
+        def worker():
+            client = self._lastfm_client()
+            if client is None or not client.authorized:
+                return
+            try:
+                client.scrobble(track.get("artist", ""), track.get("title", ""),
+                                started_at=started_at or None,
+                                album=track.get("album", ""),
+                                duration_s=duration_ms / 1000.0)
+                log_info(f"[LASTFM] скроббл: {track.get('artist', '')} — "
+                         f"{track.get('title', '')} ({played_s:.0f}s)")
+            except Exception as e:
+                log_error("lastfm scrobble", e)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _lfm_status_text(self):
+        """Строка статуса подключения для секции Last.fm в ⚙."""
+        if not (self._lfm_api_key and self._lfm_api_secret):
+            return self.t("lfm_status_nokeys")
+        if self._lfm_session:
+            return self.t("lfm_status_on", self._lfm_username or "?")
+        return self.t("lfm_status_off")
+
+    def _lfm_persist(self):
+        """Записывает lastfm-секцию конфига (сессия/галочка/отключение)."""
+        self.config["lastfm"] = {
+            "enabled": self._lfm_enabled,
+            "api_key": self._lfm_api_key,
+            "api_secret": self._lfm_api_secret,
+            "session_key": self._lfm_session,
+            "username": self._lfm_username,
+        }
+        save_config(self.config)
+
+    def _lfm_set_enabled(self, on):
+        """Галка «Скробблинг включён» в ⚙: значение из чекбокса. Без сессии
+        скробблинг не работает — состояние остаётся выключенным."""
+        self._lfm_enabled = bool(on) and bool(self._lfm_session)
+        self._lfm_persist()
 
     # ============================================================
     # FALLBACK — авто-переход при ошибке воспроизведения
@@ -7371,11 +7760,13 @@ class LRed:
         var_rec = tk.BooleanVar(value=self.recommend_on_end)
         var_fb = tk.BooleanVar(value=self.fallback_enabled)
         var_as = tk.BooleanVar(value=self.auto_source)      # v1.4.5 авто-источник
+        var_gapless = tk.BooleanVar(value=self.gapless_enabled)   # v1.4.6 gapless
         var_resume = tk.BooleanVar(value=self.resume_enabled)   # v1.3.29: ⏵ возобновление
         for var, label in ((var_loop, self.t("set_loop")),
                            (var_rec, self.t("set_rec")),
                            (var_fb, self.t("set_fb")),
                            (var_as, self.t("set_auto_source")),
+                           (var_gapless, self.t("set_gapless")),
                            (var_resume, self.t("set_resume"))):
             dlg(tk.Checkbutton(win, text=label, variable=var, bg=COLORS["bg"], fg=COLORS["fg"],
                            selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
@@ -7494,6 +7885,101 @@ class LRed:
             ), daemon=True).start()
 
         _probe_ytdlp_async()
+
+        # ===== Last.fm скробблинг (v1.4.6) =====
+        dlg(tk.Label(win, text=self.t("lfm_header"), bg=COLORS["bg"], fg=COLORS["accent"],
+                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 bg="bg", fg="accent").pack(fill="x", padx=16, pady=(10, 4))
+        var_lfm_en = tk.BooleanVar(value=self._lfm_enabled)
+        lfm_status_lbl = dlg(tk.Label(win, text=self._lfm_status_text(),
+                             bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                             font=(self.ui_family, 9), anchor="w"),
+                            bg="bg", fg="fg_secondary")
+        lfm_status_lbl.pack(fill="x", padx=16)
+
+        if self._lfm_api_key and self._lfm_api_secret:
+            dlg(tk.Checkbutton(win, text=self.t("lfm_enabled"), variable=var_lfm_en,
+                           bg=COLORS["bg"], fg=COLORS["fg"],
+                           selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
+                           activeforeground=COLORS["fg"], highlightthickness=0,
+                           font=(self.ui_family, 9), anchor="w",
+                           command=lambda: self._lfm_set_enabled(bool(var_lfm_en.get()))),
+                           bg="bg", fg="fg", selectcolor="bg_tertiary",
+                           activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
+            lfm_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+            lfm_row.pack(fill="x", padx=16, pady=(2, 0))
+            lfm_connect_btn = dlg(tk.Button(lfm_row, text=self.t("lfm_connect"),
+                            bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                            font=(self.ui_family, 9), padx=10, pady=3),
+                            bg="btn_bg", fg="fg")
+            lfm_connect_btn.pack(side=tk.LEFT)
+            lfm_disconnect_btn = dlg(tk.Button(lfm_row, text=self.t("lfm_disconnect"),
+                            bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                            font=(self.ui_family, 9), padx=10, pady=3),
+                            bg="btn_bg", fg="fg")
+            lfm_disconnect_btn.pack(side=tk.LEFT, padx=(8, 0))
+
+            def _lfm_connect_click():
+                client = self._lastfm_client(session="")
+                if client is None:
+                    lfm_status_lbl.configure(text=self.t("lfm_status_nokeys"))
+                    return
+                def worker():
+                    try:
+                        token = client.get_token()
+                    except Exception as e:
+                        self._ui(lambda e=str(e): lfm_status_lbl.configure(
+                            text=self.t("lfm_fail", e[:40])))
+                        return
+                    self._lfm_token = token
+                    def opened():
+                        lfm_status_lbl.configure(text=self.t("lfm_opening"))
+                        lfm_connect_btn.configure(text=self.t("lfm_check"))
+                    self._ui(opened)
+                    try:
+                        webbrowser.open(client.auth_url(token))
+                    except Exception as e:
+                        log_error("lfm browser", e)
+                threading.Thread(target=worker, daemon=True).start()
+
+            def _lfm_check_click():
+                token = self._lfm_token
+                if not token:
+                    return
+                def worker():
+                    client = self._lastfm_client(session="")
+                    try:
+                        key, name = client.get_session(token)
+                    except Exception as e:
+                        self._ui(lambda e=str(e): lfm_status_lbl.configure(
+                            text=self.t("lfm_fail", e[:40])))
+                        return
+                    self._lfm_session = key
+                    self._lfm_username = name
+                    self._lfm_enabled = True
+                    self._lfm_token = None
+                    self._lfm_persist()
+                    def done():
+                        lfm_status_lbl.configure(text=self._lfm_status_text())
+                        lfm_connect_btn.configure(text=self.t("lfm_connect"))
+                        var_lfm_en.set(True)
+                        self._ui_set_status(self.t("lfm_ok", name))
+                    self._ui(done)
+                threading.Thread(target=worker, daemon=True).start()
+
+            def _lfm_disconnect_click():
+                self._lfm_session = ""
+                self._lfm_username = ""
+                self._lfm_enabled = False
+                self._lfm_token = None
+                self._lfm_persist()
+                lfm_status_lbl.configure(text=self._lfm_status_text())
+                lfm_connect_btn.configure(text=self.t("lfm_connect"))
+                var_lfm_en.set(False)
+                self._ui_set_status(self.t("lfm_off"))
+
+            lfm_connect_btn.configure(command=_lfm_connect_click)
+            lfm_disconnect_btn.configure(command=_lfm_disconnect_click)
 
         # ===== SoundCloud =====
         dlg(tk.Label(win, text=self.t("set_sc_header"), bg=COLORS["bg"], fg=COLORS["accent_bc"],
@@ -7659,6 +8145,9 @@ class LRed:
             # last (трек+позиция) сохраняется в self.config и переживает ⚙
             self.resume_enabled = bool(var_resume.get())
             self.config.setdefault("playback", {})["resume"] = self.resume_enabled
+            # v1.4.6 gapless: применяется со следующего трека
+            self.gapless_enabled = bool(var_gapless.get())
+            self.config.setdefault("playback", {})["gapless"] = self.gapless_enabled
             # YouTube 18+ и cookies — применяются сразу к следующему треку
             self.yt18_enabled = bool(var_yt18.get())
             self.yt_cookies = var_cookies.get().strip()

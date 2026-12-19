@@ -393,6 +393,16 @@ def _vec_save_disk(d, col):
     _rect(d, 8.0, 13.2, 16.2, 19.2, 1.0, 1.7, col)
 
 
+def _vec_download(d, col):
+    # v1.4.6: стрелка вниз в лоток — кнопка скачивания трека в шапке поиска
+    _ln(d, [(12, 4.6), (12, 14.6)], 2.2, col)
+    _ln(d, [(12, 14.6), (8.2, 10.8)], 2.2, col)
+    _ln(d, [(12, 14.6), (15.8, 10.8)], 2.2, col)
+    _ln(d, [(4.8, 15.2), (4.8, 18.4)], 2.0, col)
+    _ln(d, [(19.2, 15.2), (19.2, 18.4)], 2.0, col)
+    _ln(d, [(4.8, 19.2), (19.2, 19.2)], 2.0, col)
+
+
 def _vec_home(d, col):
     _ln(d, [(3.8, 12), (12, 4.6), (20.2, 12)], 2.2, col)
     _ln(d, [(6.4, 10.4), (6.4, 19.0), (17.6, 19.0), (17.6, 10.4)], 2.0, col)
@@ -504,6 +514,7 @@ _VEC_DRAW = {
     "library": _vec_library, "playlist": _vec_playlist,
     "speed": _vec_speed, "heart": _vec_heart, "star": _vec_star,
     "clock": _vec_clock, "flag_ru": _vec_flag_ru, "flag_us": _vec_flag_us,
+    "download": _vec_download,
 }
 
 

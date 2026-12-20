@@ -109,9 +109,11 @@ jobs:
       - name: Install toolchain
         run: |
           # gcc: pynput тянет evdev (нет wheel — собирается cffi на месте,
-          # компилятор обязателен). Python 3.12 дальше ставит uv (см. ниже).
+          # компилятор обязателен). linux-libc-dev даёт evdev заголовки
+          # linux/input*.h (раньше их тянул python3-dev -> libc6-dev).
+          # Python 3.12 дальше ставит uv (см. ниже).
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc linux-libc-dev
 
       - uses: actions/checkout@v4
 
@@ -150,9 +152,11 @@ jobs:
       - name: Install toolchain
         run: |
           # gcc: pynput тянет evdev (нет wheel — собирается cffi на месте,
-          # компилятор обязателен). Python 3.12 дальше ставит uv (см. ниже).
+          # компилятор обязателен). linux-libc-dev даёт evdev заголовки
+          # linux/input*.h (раньше их тянул python3-dev -> libc6-dev).
+          # Python 3.12 дальше ставит uv (см. ниже).
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc linux-libc-dev
 
       - uses: actions/checkout@v4
 

@@ -7,9 +7,10 @@ name: Portable builds (Windows / Linux / macOS)
 #          Ubuntu 22.04+/Debian 12+/Fedora 36+ и т.д.), tar.gz;
 #   lin-arm — ubuntu-24.04-arm (ARM64: RPi 5, Asahi и прочие SBC) в том же
 #          контейнере, tar.gz;
-#          в обеих Linux-джобах Python 3.12 из deadsnakes (v1.4.7):
-#          yt-dlp>=2026.12.12 требует Python >= 3.11, системный 3.10 в
-#          контейнере не подходит — контейнер остаётся 22.04 ради glibc 2.35;
+#          в обеих Linux-джобах Python 3.12 ставит uv (python-build-standalone,
+#          v1.4.7): yt-dlp>=2026.12.12 требует Python >= 3.11, системный 3.10
+#          контейнера не подходит, deadsnakes 3.12 под jammy не существует —
+#          контейнер остаётся 22.04 ради glibc 2.35;
 #   mac-arm — macos-15 (Apple Silicon; macos-14 удалён 02.11.2026),
 #   mac-intel — macos-15-intel (x86_64; macos-13 удалён 04.12.2025, новый
 #   Intel-лейбл GitHub обещал держать до ухода macOS 15 — осень 2027).
@@ -107,26 +108,27 @@ jobs:
       # git нужен actions/checkout внутри контейнера — ставим ДО checkout
       - name: Install toolchain
         run: |
-          # gcc + python3.12-dev: pynput тянет evdev (нет wheel — собирается
-          # cffi на месте, нужны заголовки и компилятор).
-          # Python 3.12 из deadsnakes (v1.4.7): yt-dlp>=2026.12.12 требует
-          # Python >= 3.11, системный 3.10 контейнера не подходит.
+          # gcc: pynput тянет evdev (нет wheel — собирается cffi на месте,
+          # компилятор обязателен). Python 3.12 дальше ставит uv (см. ниже).
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends software-properties-common gcc
-          add-apt-repository -y ppa:deadsnakes/ppa
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3.12 python3.12-venv python3.12-dev python3.12-tk
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc
 
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Python 3.12 (uv) + dependencies
         run: |
-          python3.12 -m ensurepip --upgrade
-          python3.12 -m pip install --upgrade pip
-          python3.12 -m pip install -r requirements.txt pyinstaller
+          # uv несёт переносимый cpython 3.12 (python-build-standalone,
+          # glibc >= 2.17 — линейка с bundled tkinter): pip на системном 3.10
+          # ставит uv, uv качает питон и собирает venv с зависимостями.
+          # Соль-проверка импортов ДО PyInstaller — падаем быстро и понятно.
+          python3 -m pip install --upgrade pip uv
+          uv python install 3.12
+          uv venv --python 3.12 /opt/lred-venv
+          uv pip install --python /opt/lred-venv/bin/python -r requirements.txt pyinstaller
+          /opt/lred-venv/bin/python -c "import tkinter, yt_dlp, pygame, imageio_ffmpeg, PyInstaller; print('venv 3.12 OK, yt_dlp', yt_dlp.version.__version__)"
 
       - name: Build portable folder
-        run: python3.12 -m PyInstaller --noconfirm --clean packaging/music_player.spec
+        run: /opt/lred-venv/bin/pyinstaller --noconfirm --clean packaging/music_player.spec
 
       - name: Pack tar.gz
         run: tar -czf "dist/LRed_v${{ needs.prepare.outputs.version }}_linux64_portable.tar.gz" -C dist LRed
@@ -147,27 +149,27 @@ jobs:
     steps:
       - name: Install toolchain
         run: |
-          # gcc + python3.12-dev: pynput тянет evdev (нет wheel — собирается
-          # cffi на месте, нужны заголовки и компилятор).
-          # Python 3.12 из deadsnakes (v1.4.7): yt-dlp>=2026.12.12 требует
-          # Python >= 3.11, системный 3.10 контейнера не подходит.
-          # deadsnakes собирает пакеты и под arm64.
+          # gcc: pynput тянет evdev (нет wheel — собирается cffi на месте,
+          # компилятор обязателен). Python 3.12 дальше ставит uv (см. ниже).
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends software-properties-common gcc
-          add-apt-repository -y ppa:deadsnakes/ppa
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3.12 python3.12-venv python3.12-dev python3.12-tk
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc
 
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Python 3.12 (uv) + dependencies
         run: |
-          python3.12 -m ensurepip --upgrade
-          python3.12 -m pip install --upgrade pip
-          python3.12 -m pip install -r requirements.txt pyinstaller
+          # uv несёт переносимый cpython 3.12 (python-build-standalone,
+          # glibc >= 2.17 — линейка с bundled tkinter): pip на системном 3.10
+          # ставит uv, uv качает питон и собирает venv с зависимостями.
+          # Соль-проверка импортов ДО PyInstaller — падаем быстро и понятно.
+          python3 -m pip install --upgrade pip uv
+          uv python install 3.12
+          uv venv --python 3.12 /opt/lred-venv
+          uv pip install --python /opt/lred-venv/bin/python -r requirements.txt pyinstaller
+          /opt/lred-venv/bin/python -c "import tkinter, yt_dlp, pygame, imageio_ffmpeg, PyInstaller; print('venv 3.12 OK, yt_dlp', yt_dlp.version.__version__)"
 
       - name: Build portable folder
-        run: python3.12 -m PyInstaller --noconfirm --clean packaging/music_player.spec
+        run: /opt/lred-venv/bin/pyinstaller --noconfirm --clean packaging/music_player.spec
 
       - name: Pack tar.gz
         run: tar -czf "dist/LRed_v${{ needs.prepare.outputs.version }}_linux_arm64_portable.tar.gz" -C dist LRed

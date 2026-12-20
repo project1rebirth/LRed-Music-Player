@@ -63,8 +63,9 @@ def main():
     built = False
     while time.time() < DEADLINE:
         runs = runs_for_ref(ref)
-        builds = [r for r in runs if r["name"] in ("Portable builds", "CI")
-                  and r.get("run_attempt")]
+        builds = [r for r in runs
+                  if (r["name"].startswith("Portable builds")
+                      or r["name"] == "CI") and r.get("run_attempt")]
         if not builds:
             print("runs ещё не появились...", flush=True)
             time.sleep(20)

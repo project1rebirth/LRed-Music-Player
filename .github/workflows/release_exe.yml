@@ -108,12 +108,13 @@ jobs:
       # git нужен actions/checkout внутри контейнера — ставим ДО checkout
       - name: Install toolchain
         run: |
-          # gcc: pynput тянет evdev (нет wheel — собирается cffi на месте,
-          # компилятор обязателен). linux-libc-dev даёт evdev заголовки
-          # linux/input*.h (раньше их тянул python3-dev -> libc6-dev).
+          # gcc + libc6-dev: pynput тянет evdev (нет wheel — собирается cffi
+          # на месте): gcc — компилятор, libc6-dev — dev-заголовки libc
+          # (stdlib.h) и linux/input*.h (тянет linux-libc-dev зависимостью;
+          # раньше всё это давал python3-dev -> libc6-dev).
           # Python 3.12 дальше ставит uv (см. ниже).
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc linux-libc-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc libc6-dev
 
       - uses: actions/checkout@v4
 
@@ -151,12 +152,13 @@ jobs:
     steps:
       - name: Install toolchain
         run: |
-          # gcc: pynput тянет evdev (нет wheel — собирается cffi на месте,
-          # компилятор обязателен). linux-libc-dev даёт evdev заголовки
-          # linux/input*.h (раньше их тянул python3-dev -> libc6-dev).
+          # gcc + libc6-dev: pynput тянет evdev (нет wheel — собирается cffi
+          # на месте): gcc — компилятор, libc6-dev — dev-заголовки libc
+          # (stdlib.h) и linux/input*.h (тянет linux-libc-dev зависимостью;
+          # раньше всё это давал python3-dev -> libc6-dev).
           # Python 3.12 дальше ставит uv (см. ниже).
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc linux-libc-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc libc6-dev
 
       - uses: actions/checkout@v4
 

@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md)
 
-![Version](https://img.shields.io/badge/version-1.4.8-orange)
+![Version](https://img.shields.io/badge/version-1.4.9-orange)
 ![Python](https://img.shields.io/badge/python-3.8%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Tests](https://img.shields.io/badge/tests-800%2B%20checks-brightgreen)
@@ -65,6 +65,7 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 
 ## Features
 
+- **YouTube Music that stays musical (v1.4.9)** — YouTube removed the shelves (Songs/Videos) from the search response: the result became a flat list where cover videos from TV shows with millions of views outranked real catalog songs, and the songs were cut off by the result limit. The player re-ranks rows by type: catalog songs on top, videos below, non-music at the tail — the YouTube order is preserved within each group, so "daft punk one more time" starts with Daft Punk songs, not covers.
 - **YouTube Music as the main search (v1.4.8)** — the source many players only dream about: search goes straight to music.youtube.com (InnerTube, plain requests — no yt-dlp in the main process), so you get **songs** with covers instead of random uploader videos, and every row carries the artist's REAL channel (main or auto-"- Topic") — which also feeds the artist profile. yt-dlp stays as the fallback search. The key `youtube` did not change: config, favorites and cache stay compatible.
 - **YouTube downloads fixed for real (v1.4.8)** — the previous builds carried no JS runtime, and modern yt-dlp without one is locked to a single crippled client that YouTube answers with the "Sign in to confirm you're not a bot" wall. Every portable build now bundles `qjs` (quickjs-ng, ~2 MB, statically linked) plus `yt-dlp-ejs`, so YouTube's JS challenges are solved locally — and if a sign-in wall still appears, the status line says it plainly: enable cookies in ⚙ → YouTube, or the same track is fetched from another source. ⚙ also shows the detected JS runtime next to the yt-dlp version.
 - **Gapless (v1.4.6)** — an optional toggle in ⚙ (off by default — the audio behavior never changes silently): the next track of the queue is pre-fetched into cache in the background and handed to the mixer's native queue, so it starts **without a pause** at the exact end of the current one. Linear queue and loop; with Speed/Pitch/EQ or in shuffle — the usual switch (honestly documented in the setting itself).

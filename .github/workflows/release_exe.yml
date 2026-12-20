@@ -17,6 +17,13 @@ name: Portable builds (Windows / Linux / macOS)
 # Триггеры: пуш тега v* и workflow_dispatch. ffmpeg — из imageio-ffmpeg 0.6.0
 # (wheels на все платформы). Подписи кода нет (нет Apple Developer): на macOS
 # снимается xattr -cr или правый клик -> Open (см. README).
+#
+# v1.4.8: в каждую сборку кладётся qjs (quickjs-ng v0.18.0, статически
+# слинкован, ~2 MB) — JS-рантайм для yt-dlp. Без него YouTube-экстрактор
+# живёт на одном урезанном клиенте (visionos) и ловит бот-стену
+# «Sign in to confirm you're not a bot» = «не качает» (v1.4.7 не имела
+# ни рантайма, ни yt-dlp-ejs — на многих домашних сетях скачивание
+# действительно ломалось). Плюс нужен пакет yt-dlp-ejs (requirements).
 
 on:
   workflow_dispatch:
@@ -63,6 +70,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: qjs (quickjs-ng) — JS-рантайм для yt-dlp (v1.4.8)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force packaging/qjs | Out-Null
+          curl.exe -sSL -o packaging/qjs/qjs.exe "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-windows-x86_64.exe"
+          Get-Item packaging/qjs/qjs.exe | ForEach-Object { Write-Host ("qjs.exe = " + [math]::Round($_.Length/1MB,2) + " MB") }
 
       - name: Install dependencies
         run: |
@@ -112,11 +126,19 @@ jobs:
           # на месте): gcc — компилятор, libc6-dev — dev-заголовки libc
           # (stdlib.h) и linux/input*.h (тянет linux-libc-dev зависимостью;
           # раньше всё это давал python3-dev -> libc6-dev).
+          # curl: шаг скачивания qjs (v1.4.8) после checkout.
           # Python 3.12 дальше ставит uv (см. ниже).
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc libc6-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc libc6-dev curl
 
       - uses: actions/checkout@v4
+
+      - name: qjs (quickjs-ng) — JS-рантайм для yt-dlp (v1.4.8)
+        run: |
+          mkdir -p packaging/qjs
+          curl -sSL -o packaging/qjs/qjs "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-linux-x86_64"
+          chmod +x packaging/qjs/qjs
+          ls -la packaging/qjs/qjs
 
       - name: Python 3.12 (uv) + dependencies
         run: |
@@ -128,7 +150,7 @@ jobs:
           uv python install 3.12
           uv venv --python 3.12 /opt/lred-venv
           uv pip install --python /opt/lred-venv/bin/python -r requirements.txt pyinstaller
-          /opt/lred-venv/bin/python -c "import tkinter, yt_dlp, pygame, imageio_ffmpeg, PyInstaller; print('venv 3.12 OK, yt_dlp', yt_dlp.version.__version__)"
+          /opt/lred-venv/bin/python -c "import tkinter, yt_dlp, yt_dlp_ejs, pygame, imageio_ffmpeg, PyInstaller; print('venv 3.12 OK, yt_dlp', yt_dlp.version.__version__)"
 
       - name: Build portable folder
         run: /opt/lred-venv/bin/pyinstaller --noconfirm --clean packaging/music_player.spec
@@ -156,11 +178,19 @@ jobs:
           # на месте): gcc — компилятор, libc6-dev — dev-заголовки libc
           # (stdlib.h) и linux/input*.h (тянет linux-libc-dev зависимостью;
           # раньше всё это давал python3-dev -> libc6-dev).
+          # curl: шаг скачивания qjs (v1.4.8) после checkout.
           # Python 3.12 дальше ставит uv (см. ниже).
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc libc6-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip gcc libc6-dev curl
 
       - uses: actions/checkout@v4
+
+      - name: qjs (quickjs-ng) — JS-рантайм для yt-dlp (v1.4.8)
+        run: |
+          mkdir -p packaging/qjs
+          curl -sSL -o packaging/qjs/qjs "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-linux-aarch64"
+          chmod +x packaging/qjs/qjs
+          ls -la packaging/qjs/qjs
 
       - name: Python 3.12 (uv) + dependencies
         run: |
@@ -172,7 +202,7 @@ jobs:
           uv python install 3.12
           uv venv --python 3.12 /opt/lred-venv
           uv pip install --python /opt/lred-venv/bin/python -r requirements.txt pyinstaller
-          /opt/lred-venv/bin/python -c "import tkinter, yt_dlp, pygame, imageio_ffmpeg, PyInstaller; print('venv 3.12 OK, yt_dlp', yt_dlp.version.__version__)"
+          /opt/lred-venv/bin/python -c "import tkinter, yt_dlp, yt_dlp_ejs, pygame, imageio_ffmpeg, PyInstaller; print('venv 3.12 OK, yt_dlp', yt_dlp.version.__version__)"
 
       - name: Build portable folder
         run: /opt/lred-venv/bin/pyinstaller --noconfirm --clean packaging/music_player.spec
@@ -197,6 +227,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: qjs (quickjs-ng) — JS-рантайм для yt-dlp (v1.4.8)
+        run: |
+          mkdir -p packaging/qjs
+          curl -sSL -o packaging/qjs/qjs "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-darwin-arm64"
+          chmod +x packaging/qjs/qjs
+          ls -la packaging/qjs/qjs
 
       - name: Install dependencies
         run: |
@@ -229,6 +266,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: qjs (quickjs-ng) — JS-рантайм для yt-dlp (v1.4.8)
+        run: |
+          mkdir -p packaging/qjs
+          curl -sSL -o packaging/qjs/qjs "https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-darwin-x86_64"
+          chmod +x packaging/qjs/qjs
+          ls -la packaging/qjs/qjs
 
       - name: Install dependencies
         run: |

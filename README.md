@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md)
 
-![Version](https://img.shields.io/badge/version-1.4.7-orange)
+![Version](https://img.shields.io/badge/version-1.4.8-orange)
 ![Python](https://img.shields.io/badge/python-3.8%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Tests](https://img.shields.io/badge/tests-800%2B%20checks-brightgreen)
@@ -65,11 +65,13 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 
 ## Features
 
+- **YouTube Music as the main search (v1.4.8)** — the source many players only dream about: search goes straight to music.youtube.com (InnerTube, plain requests — no yt-dlp in the main process), so you get **songs** with covers instead of random uploader videos, and every row carries the artist's REAL channel (main or auto-"- Topic") — which also feeds the artist profile. yt-dlp stays as the fallback search. The key `youtube` did not change: config, favorites and cache stay compatible.
+- **YouTube downloads fixed for real (v1.4.8)** — the previous builds carried no JS runtime, and modern yt-dlp without one is locked to a single crippled client that YouTube answers with the "Sign in to confirm you're not a bot" wall. Every portable build now bundles `qjs` (quickjs-ng, ~2 MB, statically linked) plus `yt-dlp-ejs`, so YouTube's JS challenges are solved locally — and if a sign-in wall still appears, the status line says it plainly: enable cookies in ⚙ → YouTube, or the same track is fetched from another source. ⚙ also shows the detected JS runtime next to the yt-dlp version.
 - **Gapless (v1.4.6)** — an optional toggle in ⚙ (off by default — the audio behavior never changes silently): the next track of the queue is pre-fetched into cache in the background and handed to the mixer's native queue, so it starts **without a pause** at the exact end of the current one. Linear queue and loop; with Speed/Pitch/EQ or in shuffle — the usual switch (honestly documented in the setting itself).
 - **Download button in the top-right (v1.4.6)** — one click next to the search: save the playing (or selected) track to disk with tags and cover, toggle the auto-source option right in the menu, open the audio-cache folder, see the cache size. No digging through context menus.
 - **Last.fm scrobbling (v1.4.6)** — connect once in ⚙ (the standard browser-approval flow), then every track is scrobbled by the official Last.fm rule (≥ 30 s AND ≥ half the track or 4 min); "now playing" updates on track start. Works across gapless switches too; half-heard previews are never scrobbled.
 - **30-second previews are honest now (v1.4.6)** — Deezer and iTunes moved to the bottom of the source list (they are the only preview-only sources and read like "primary" at the top), preview rows are marked `•30s` in the duration column, the status line says the full version lives on other sources, and a once-per-session dialog explains it in plain words.
-- **8 audio sources, zero API keys** — SoundCloud, Bandcamp, YouTube, Audius, HearThis.at (remixes/bootlegs), ccMixter (Creative Commons remixes) + Deezer and iTunes (30-sec previews, at the bottom of the list). Search hits them all at once; dedupe kills double entries (v1.4.1).
+- **8 audio sources, zero API keys** — SoundCloud, Bandcamp, YouTube Music, Audius, HearThis.at (remixes/bootlegs), ccMixter (Creative Commons remixes) + Deezer and iTunes (30-sec previews, at the bottom of the list). Search hits them all at once; dedupe kills double entries (v1.4.1).
 - **Auto-source downloads (v1.4.5)** — a toggle in ⚙ (on by default): when a track can't be downloaded from its source (18+, geo-block, hiccup), the player finds the **same song** (artist + title, duration within tolerance) on another source and pulls it from there — chain SoundCloud → Audius → HearThis → YouTube, no loops, no dupes; the queue row honestly shows the swap. "Save to disk" export uses it too.
 - **Spotify-style synced lyrics (v1.4.4)** — the current line is highlighted in time with the vocals. Multi-provider chain with **automatic fallback**: **LRCLIB → NetEase → Lyrics.ovh** — if the first provider has no text for this track, the player switches to the next one by itself (synced wins; a plain result is upgraded to synced if a later provider has one). The panel header shows whose source fired ("Synced • NetEase"). Click a line to seek, ±0.5 s calibration, auto-scroll with manual mode, local .lrc/.txt supported.
 - **Speed & pitch + equalizer in one window (v1.4.2)** — the sliders button in the transport row opens a persistent window: **EQ** (presets Off/Bass/Vocal/Rock/Electro/V-shape/Custom + low/mid/high sliders) and **Speed & tone** (0.75x–1.5x, −6..+6 semitones, echo — Nightcore and Slowed+Reverb presets). Switching a preset never restarts the track; position, pause and the lyrics timeline stay in place (the player rescales the playback position). Everything runs through the built-in ffmpeg — nothing to install.
@@ -95,7 +97,7 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 |--------|---------|--------------|
 | SoundCloud | Full tracks | ✅ client_id parsed automatically (or set in ⚙) |
 | Bandcamp | Full tracks | ✅ Search via autocomplete_elastic |
-| YouTube | Full tracks | ✅ yt-dlp in a separate process, incl. 18+ via cookies |
+| YouTube Music | Full tracks | ✅ yt-dlp + bundled JS runtime in a separate process, incl. 18+ via cookies |
 | Audius | Full tracks | ✅ Decentralized, host registry api.audius.co |
 | HearThis | Full tracks (remixes) | ✅ Public API v2 |
 | ccMixter | Full tracks (CC remixes) | ✅ Public API |
@@ -104,7 +106,7 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 
 ## Why it is cheap on low-end hardware
 
-- **yt-dlp lives in a separate process** (`yt_worker.py`) — the main process never imports yt_dlp (that is 45–70 MB of RAM saved); the worker only runs while YouTube search/download is active, then the memory goes back to the system.
+- **yt-dlp lives in a separate process** (`yt_worker.py`) — the main process never imports yt_dlp (that is 45–70 MB of RAM saved); the worker only runs while YouTube search/download is active, then the memory goes back to the system. YouTube search itself is a plain requests call to YouTube Music (v1.4.8) and does not spawn the worker at all.
 - **Full player launch — ~84 MB RSS** (paired v1.4.2 vs v1.4.3 measurement, SDL dummy); covers are decoded via `Image.draft()`, PIL buffers are closed immediately; `gc.collect()` after heavy pipelines.
 - `imageio_ffmpeg` and `mutagen` are not imported at startup at all — lazy resolution at the first real call.
 - Below-normal process priority (BELOW_NORMAL / nice +5) — the game is always served first; adaptive UI timer 50/150 ms.

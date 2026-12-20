@@ -11,6 +11,12 @@ ffmpeg берётся из imageio-ffmpeg (уже в requirements.txt, пин 0.
 под win64/win32/linux-x64/linux-arm64/mac-x64/mac-arm64) — отдельные
 бинарники скачивать не нужно. yt-dlp собирается целиком (collect_all),
 воркер поиска/скачивания живёт в том же бинаре через флаг --yt-worker.
+
+v1.4.8: yt-dlp-ejs (External JS — без него у yt-dlp нет JS-челлендж-провайдеров
+и YouTube ловит бот-стену) собирается collect_all'ом; рантайм qjs
+(quickjs-ng, статически слинкован, ~2 MB) кладётся в packaging/qjs/ шагом
+в release_exe.yml (имя файла зависит от платформы: qjs / qjs.exe) и идёт
+в binaries — воркер находит его через sys._MEIPASS (см. yt_worker._qjs_path).
 """
 import os
 import platform
@@ -22,11 +28,23 @@ ROOT = os.path.dirname(HERE)        # корень репозитория
 APP = os.path.join(ROOT, "music_player")
 
 datas, binaries, hiddenimports = [], [], []
-for _pkg in ("yt_dlp", "imageio_ffmpeg"):
+for _pkg in ("yt_dlp", "yt_dlp_ejs", "imageio_ffmpeg"):
     _d, _b, _h = collect_all(_pkg)
     datas += _d
     binaries += _b
     hiddenimports += _h
+
+# v1.4.8: qjs (quickjs-ng) — JS-рантайм для yt-dlp. release_exe.yml скачивает
+# бинарник под платформу в packaging/qjs/ ДО pyinstaller. Нет файла (локальная
+# сборка без подготовки) — предупредим и соберём без него: YouTube-скачивание
+# деградирует до урезанного набора клиентов, но не падает.
+_qjs_name = "qjs.exe" if sys.platform == "win32" else "qjs"
+_qjs = os.path.join(ROOT, "packaging", "qjs", _qjs_name)
+if os.path.exists(_qjs):
+    binaries.append((_qjs, "."))
+else:
+    print("WARNING: packaging/qjs/%s не найден — сборка БЕЗ JS-рантайма "
+          "(YouTube-скачивание может упираться в бот-стену)" % _qjs_name)
 
 # PIL._tkinter_finder: ImageTk.PhotoImage импортирует его ЛЕНИВО (внутри
 # метода) — Analysis его не видит, в замороженной сборке обложки падали

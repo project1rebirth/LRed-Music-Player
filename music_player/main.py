@@ -148,7 +148,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.7"
+VERSION = "1.4.8"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -156,7 +156,10 @@ VERSION = "1.4.7"
 SOURCES = (
     ("SoundCloud", "soundcloud", "SC"),
     ("Bandcamp", "bandcamp", "BC"),
-    ("YouTube", "youtube", "YT"),
+    # v1.4.8: источник — YouTube Music (поиск через music.youtube.com):
+    # песни вместо случайных видео, настоящий канал артиста в каждой строке.
+    # Ключ "youtube" не меняем — config/избранное/кэш/плейлисты совместимы.
+    ("YouTube Music", "youtube", "YTM"),
     ("Audius", "audius", "AU"),
     ("HearThis", "hearthis", "HT"),   # ремиксы/бутлеги — «SoundCloud для ремиксов»
     ("ccMixter", "ccmixter", "CC"),    # целиком про ремиксы, Creative Commons
@@ -221,7 +224,7 @@ def src_badges():
     return {
         "soundcloud": ("SoundCloud", COLORS["accent"], "#ffffff"),
         "bandcamp": ("Bandcamp", COLORS["accent_bc"], "#ffffff"),
-        "youtube": ("YouTube", COLORS["accent_yt"], "#ffffff"),
+        "youtube": ("YouTube Music", COLORS["accent_yt"], "#ffffff"),
         "deezer": ("Deezer", COLORS["accent_dz"], "#1a1a1a"),
         "itunes": ("iTunes", COLORS["accent_it"], "#ffffff"),
         "audius": ("Audius", COLORS["accent_au"], "#ffffff"),
@@ -352,6 +355,8 @@ I18N = {
         "error_source": "Неизвестный источник: {}",
         "error_play": "Не удалось воспроизвести трек.\nФайл битый или заблокирован.",
         "error_download": "[{}] Ошибка: не удалось скачать",
+        # v1.4.8: бот-стена YouTube на всех клиентах — честная подсказка вместо безликой ошибки
+        "yt_bot_wall": "[YOUTUBE] YouTube требует вход: включи cookies в ⚙ → YouTube — или трек возьмётся с другого источника",
         "error_link": "[{}] Ошибка: ссылка недоступна",
         "error_playback": "[{}] Ошибка воспроизведения",
         "age_restricted": "Трек 18+ — пропущен (можно разрешить в ⚙ настройках).",
@@ -383,6 +388,8 @@ I18N = {
         "set_ytdlp_done": "yt-dlp обновлён до {}",
         "set_ytdlp_fail": "Не удалось обновить yt-dlp ({}), сделайте это вручную: pip install -U yt-dlp",
         "set_ytdlp_old": " (устарел — поиск YouTube может не работать, обновите)",
+        "set_js_ok": "\nJS-рантайм для YouTube: {} — обход проверок работает",
+        "set_js_missing": "\nJS-рантайм не найден — часть YouTube-треков может не качаться",
         "tooltip_play_all": "Воспроизвести всё избранное",
         "tooltip_del": "Удалить выбранный трек",
         "tooltip_clear": "Очистить избранное",
@@ -663,6 +670,8 @@ I18N = {
         "error_source": "Unknown source: {}",
         "error_play": "Failed to play track.\nFile is corrupted or blocked.",
         "error_download": "[{}] Error: download failed",
+        # v1.4.8: bot wall on every client — honest hint instead of a bare error
+        "yt_bot_wall": "[YOUTUBE] YouTube wants a sign-in: enable cookies in ⚙ → YouTube — or the track will be fetched from another source",
         "error_link": "[{}] Error: link unavailable",
         "error_playback": "[{}] Playback error",
         "age_restricted": "18+ track skipped (can be allowed in ⚙ settings).",
@@ -694,6 +703,8 @@ I18N = {
         "set_ytdlp_done": "yt-dlp updated to {}",
         "set_ytdlp_fail": "Failed to update yt-dlp ({}); do it manually: pip install -U yt-dlp",
         "set_ytdlp_old": " (outdated — YouTube search may fail, please update)",
+        "set_js_ok": "\nJS runtime for YouTube: {} — checks are solved locally",
+        "set_js_missing": "\nNo JS runtime — some YouTube tracks may fail to download",
         "tooltip_play_all": "Play all favorites",
         "tooltip_del": "Remove selected track",
         "tooltip_clear": "Clear favorites",
@@ -4560,7 +4571,11 @@ class LRed:
                         self._request_fallback(track, depth, self.t("yt18_fail"))
                         return
                     if not result:
-                        self._request_fallback(track, depth, self.t("error_download", "YT"))
+                        # v1.4.8: бот-стена всеми клиентами — честная подсказка
+                        if getattr(self.yt_api, "last_fail_kind", "") == "bot_wall":
+                            self._request_fallback(track, depth, self.t("yt_bot_wall"))
+                        else:
+                            self._request_fallback(track, depth, self.t("error_download", "YT"))
                         return
                     file_path = result
                 success = self.player.play_file(file_path, track)
@@ -7819,12 +7834,17 @@ class LRed:
 
         from youtube_api import _version_tuple, MIN_YTDLP_VERSION
 
-        def _set_ytdlp_ver_label(ver):
+        def _set_ytdlp_ver_label(ver, js_runtime=""):
             try:
                 vt = _version_tuple(ver)
                 old = bool(vt) and vt < MIN_YTDLP_VERSION
+                # v1.4.8: рядом с версией виден и JS-рантайм — без него
+                # часть YouTube-треков может не качаться (бот-стена)
+                extra = self.t("set_js_ok", js_runtime) if js_runtime \
+                    else (self.t("set_js_missing") if ver else "")
                 ytdlp_ver_lbl.configure(text=self.t("set_ytdlp_ver", ver or "?")
-                                        + (self.t("set_ytdlp_old") if old else ""))
+                                        + (self.t("set_ytdlp_old") if old else "")
+                                        + extra)
             except tk.TclError:
                 pass  # окно настроек закрыли до ответа воркера
 
@@ -7834,10 +7854,10 @@ class LRed:
                         bg="btn_bg", fg="fg")
         ytdlp_btn.pack(anchor="w", padx=16, pady=(2, 0))
 
-        def _update_ytdlp_done(ok, ver, err=""):
+        def _update_ytdlp_done(ok, ver, err="", jsrt=""):
             try:
                 ytdlp_btn.configure(state="normal", text=self.t("set_ytdlp_update"))
-                _set_ytdlp_ver_label(ver)
+                _set_ytdlp_ver_label(ver, jsrt)
                 self.status_label.configure(text=self.t("set_ytdlp_done", ver) if ok and ver
                                             else self.t("set_ytdlp_fail", err or "pip"))
             except Exception:
@@ -7867,9 +7887,10 @@ class LRed:
                     ok, err = False, str(e)[:60]
                 try:
                     ver = self.yt_api.probe_version()
+                    jsrt = self.yt_api.probe_js_runtime()
                 except Exception:
-                    ver = ""
-                self._ui(lambda: _update_ytdlp_done(ok, ver, err))
+                    ver, jsrt = "", ""
+                self._ui(lambda: _update_ytdlp_done(ok, ver, err, jsrt))
 
             threading.Thread(target=worker, daemon=True).start()
 
@@ -7880,9 +7901,14 @@ class LRed:
             ytdlp_btn.pack_forget()
 
         def _probe_ytdlp_async():
-            threading.Thread(target=lambda: self._ui(
-                lambda v=(self.yt_api.probe_version() or ""): _set_ytdlp_ver_label(v)
-            ), daemon=True).start()
+            def _probe():
+                try:
+                    ver = self.yt_api.probe_version()
+                    jsrt = self.yt_api.probe_js_runtime()
+                except Exception:
+                    ver, jsrt = "", ""
+                self._ui(lambda: _set_ytdlp_ver_label(ver or "", jsrt or ""))
+            threading.Thread(target=_probe, daemon=True).start()
 
         _probe_ytdlp_async()
 

@@ -17,6 +17,18 @@ v1.3.9 (без изменений по смыслу):
 - Cookies: имя браузера (chrome/firefox/edge/...), "browser:profile" или
   путь к cookies.txt.
 - Ретрай на «Sign in to confirm you're not a bot» другим клиентом.
+
+v1.4.8:
+- Поиск переехал на YOUTUBE MUSIC (запрос пользователя: «хули ты поставил
+  просто ютуб, а не ютуб мьюзик»): InnerTube-запрос к music.youtube.com
+  (клиент WEB_REMIX, чистый requests — без yt-dlp и без subprocess).
+  Выдача — песни/видео с НАСТОЯЩИМ каналом артиста (browseId UC...),
+  длительностью и обложками; это же чинит профиль артиста из выдачи —
+  artist_id теперь канал артиста/«- Topic», а не канал-загрузчика.
+  yt-dlp (воркер) остался запасным поиском на случай недоступности YTM.
+- Если скачивание упало на бот-стене («Sign in to confirm you're not a bot»)
+  всеми клиентами — last_fail_kind = "bot_wall": UI честно предлагает
+  включить cookies в ⚙ вместо безликого «не удалось скачать».
 """
 import os
 import sys
@@ -190,6 +202,197 @@ def worker_env():
 # v1.4.7: floor поднят до актуальной на PyPI (в portable он обновляется релизом).
 MIN_YTDLP_VERSION = (2026, 12, 12)
 
+# ============================================================
+# ПОИСК ЧЕРЕЗ YOUTUBE MUSIC (v1.4.8) — основной бэкенд поиска
+# ============================================================
+# Прямой InnerTube-запрос к music.youtube.com — тот же эндпоинт, на который
+# смотрит страница поиска YT Music (клиент WEB_REMIX). Обычный requests без
+# yt-dlp: быстрее воркера на порядок (нет subprocess и импорта yt_dlp в ~70 MB),
+# и метаданные богаче web-выдачи — у каждого трека сразу есть канал артиста
+# (browseId UC... — основной или «- Topic»), длительность и обложки.
+# Запросы к музыке идут мимо бот-стены страницы просмотра (проверено живьём
+# из датацентровой сети, где player-ответы YouTube закрыты).
+YTM_INNERTUBE_URL = "https://music.youtube.com/youtubei/v1/search"
+YTM_CLIENT = {
+    "clientName": "WEB_REMIX",
+    "clientVersion": "1.20261201.01.00",
+    "hl": "en",
+    "gl": "US",
+}
+
+_YTM_DUR = _re.compile(r"^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$")
+# не-видео id в выдаче YTM: каналы (UC...), плейлисты (PL/VL/OL/RD),
+# альбомы (MPRE...), авто-радио — всё это не треки плеера
+_YTM_NOT_VIDEO = ("UC", "PL", "VL", "RD", "MPRE", "OL", "OE")
+
+
+def _find_dicts(obj, key, out=None):
+    """Все значения-словари с данным ключом на ЛЮБОЙ глубине дерева,
+    в порядке появления в документе (рекурсия, без перестановок).
+    Структура ответа InnerTube регулярно меняется — ищем по ключам, а не
+    по маршруту: шельфы (Songs/Videos/Top result) могут меняться местами
+    и переименовываться, сами элементы стабильнее."""
+    if out is None:
+        out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == key and isinstance(v, dict):
+                out.append(v)
+            _find_dicts(v, key, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _find_dicts(v, key, out)
+    return out
+
+
+def _ytm_hms_to_ms(ts):
+    """'3:58' / '1:02:03' -> миллисекунды; мусор -> 0."""
+    m = _YTM_DUR.match(ts or "")
+    if not m:
+        return 0
+    hh, mm, ss = m.group(1), m.group(2), m.group(3)
+    if hh is None:
+        return 0
+    if ss is None:
+        return (int(hh) * 60 + int(mm)) * 1000
+    return (int(hh) * 3600 + int(mm) * 60 + int(ss)) * 1000
+
+
+def _ytm_item_to_track(it):
+    """musicResponsiveListItemRenderer -> словарь трека плеера | None.
+    Одним проходом собираем videoId, название, артиста с его каналом,
+    длительность (у Songs в fixedColumns, у Videos — во вторичной колонке)
+    и наибольшую обложку."""
+    flex = it.get("flexColumns") or []
+
+    def runs_of(idx):
+        if idx >= len(flex):
+            return []
+        fc = flex[idx]
+        rend = fc.get("musicResponsiveListItemFlexColumnRenderer") or {}
+        return ((rend.get("text") or {}).get("runs")) or []
+
+    # videoId: playlistItemData -> кнопка play в оверлее -> первый run заголовка
+    vid = str((it.get("playlistItemData") or {}).get("videoId") or "")
+    if not vid:
+        overlay = (it.get("overlay") or {}).get("musicItemThumbnailOverlayRenderer") or {}
+        play = ((overlay.get("content") or {}).get("musicPlayButtonRenderer") or {})
+        nav = (play.get("playNavigationEndpoint") or {}).get("watchEndpoint") or {}
+        vid = str(nav.get("videoId") or "")
+    if not vid:
+        for r in runs_of(0):
+            we = (r.get("navigationEndpoint") or {}).get("watchEndpoint") or {}
+            if we.get("videoId"):
+                vid = str(we["videoId"])
+                break
+    if len(vid) != 11 or vid.startswith(_YTM_NOT_VIDEO):
+        return None
+
+    title = ""
+    for r in runs_of(0):
+        t = (r.get("text") or "").strip()
+        if t:
+            title = t
+            break
+    if not title:
+        return None
+
+    # артист: первый run вторичной колонки с каналом UC... — это и есть
+    # канал артиста (часто «- Topic»), готовый artist_id для профиля;
+    # длительность: у песен в fixedColumns, у видео — во вторичной колонке
+    artist, artist_id, dur_ms = "", "", 0
+    for idx in range(1, len(flex)):
+        for r in runs_of(idx):
+            txt = (r.get("text") or "").strip()
+            bid = ((r.get("navigationEndpoint") or {})
+                   .get("browseEndpoint") or {}).get("browseId") or ""
+            if not artist and bid.startswith("UC") and txt:
+                artist, artist_id = txt, bid
+                continue
+            if not dur_ms and _YTM_DUR.match(txt):
+                dur_ms = _ytm_hms_to_ms(txt)
+    if not dur_ms:
+        for fc in it.get("fixedColumns") or []:
+            rend = fc.get("musicResponsiveListItemFixedColumnRenderer") or {}
+            for r in (rend.get("text") or {}).get("runs") or []:
+                txt = (r.get("text") or "").strip()
+                if _YTM_DUR.match(txt):
+                    dur_ms = _ytm_hms_to_ms(txt)
+                    break
+            if dur_ms:
+                break
+    if not artist:
+        # без канала: первый осмысленный run — не разделитель, не views/duration
+        for r in runs_of(1):
+            txt = (r.get("text") or "").strip()
+            if not txt or txt in ("•", "·", "-", "—"):
+                continue
+            if _YTM_DUR.match(txt) or txt.endswith("views") \
+                    or txt.endswith("plays") or txt.endswith("listening"):
+                continue
+            artist = txt
+            break
+
+    art = ""
+    try:
+        ths = (((it.get("thumbnail") or {}).get("musicThumbnailRenderer") or {})
+               .get("thumbnail") or {}).get("thumbnails") or []
+        if ths:
+            best = max(ths, key=lambda t: int(t.get("width") or 0))
+            art = str(best.get("url") or "")
+    except Exception:
+        art = ""
+
+    secs = dur_ms // 1000
+    return {
+        "id": vid,
+        "title": title,
+        "artist": artist or "YouTube Music",
+        "artist_id": artist_id,
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "duration": dur_ms,
+        "duration_str": f"{secs // 60}:{secs % 60:02d}" if dur_ms else "0:00",
+        "artwork_url": art,
+        "source": "youtube",
+        "backend": "ytmusic",
+    }
+
+
+def _ytmusic_search(query, limit=15, timeout=15):
+    """Поиск треков через YouTube Music (InnerTube WEB_REMIX).
+    Возвращает список треков плеера | [] — пустое значение означает
+    «YTM недоступен/пуст», вызывающий уходит в фолбэк на yt-dlp.
+    Ничего не бросает: сеть шумная, поиск не должен ронять UI."""
+    try:
+        import requests
+        r = requests.post(
+            YTM_INNERTUBE_URL,
+            params={"key": "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30",
+                    "prettyPrint": "false"},
+            json={"context": {"client": YTM_CLIENT}, "query": str(query or "")},
+            headers={"Content-Type": "application/json",
+                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                     "X-Origin": "https://music.youtube.com",
+                     "Referer": "https://music.youtube.com/"},
+            timeout=timeout,
+        )
+        if r.status_code != 200:
+            log_error(f"YTM: поиск вернул HTTP {r.status_code}")
+            return []
+        data = r.json()
+    except Exception as e:
+        log_error(f"YTM: поиск недоступен: {str(e)[:120]}")
+        return []
+    out, seen = [], set()
+    for it in _find_dicts(data, "musicResponsiveListItemRenderer"):
+        t = _ytm_item_to_track(it)
+        if t and t["id"] not in seen:
+            seen.add(t["id"])
+            out.append(t)
+            if len(out) >= limit:
+                break
+    return out
+
 
 def _version_tuple(v):
     """'2025.05.09' | '2025.5.9' -> (2025, 5, 9); мусор -> ()."""
@@ -201,6 +404,9 @@ def _version_tuple(v):
 
 class YouTubeAPI:
     def __init__(self):
+        # v1.4.8: вид последней неудачи скачивания (None | "bot_wall") —
+        # UI показывает честное «включи cookies», а не безликую ошибку
+        self.last_fail_kind = None
         self.ydl_base_opts = {
             "nocheckcertificate": True,
             "quiet": True,
@@ -382,11 +588,18 @@ class YouTubeAPI:
     # Поиск
     # ============================================================
     def search(self, query, limit=15):
-        """Поиск треков через ytsearch (yt-dlp в отдельном процессе).
-        v1.3.22: воркер сам делает фолбэк на страницу YouTube Music, если
-        web-выдача пришла пустой; результат несёт backend и версию yt-dlp —
-        при устаревшей версии пишем разовое предупреждение в лог."""
+        """Поиск треков. v1.4.8: ОСНОВНОЙ бэкенд — YouTube Music
+        (InnerTube, чистый requests: быстро, метаданные с каналом артиста);
+        yt-dlp в воркере — запасной, если YTM недоступен или пуст
+        (сеть, смена структуры ответа, бот-стена на поиске).
+        Запасной путь сохраняет поведение v1.3.22: воркер сам делает
+        фолбэк на страницу YouTube Music, если web-выдача пуста."""
         log_info(f"YT: поиск '{query}' (limit={limit})...")
+        tracks = _ytmusic_search(query, limit)
+        if tracks:
+            log_info(f"YT: YouTube Music нашёл {len(tracks)} треков")
+            return tracks
+        log_info("YT: YouTube Music пуст/недоступен — фолбэк на yt-dlp (воркер)")
         params = {"cmd": "search", "query": query, "limit": limit}
         result, _ = self._run_worker(params, timeout=SEARCH_TIMEOUT_S)
         if result is None:
@@ -427,6 +640,16 @@ class YouTubeAPI:
         if result is None:
             result = self._run_inprocess(params)
         return (result or {}).get("version", "")
+
+    def probe_js_runtime(self):
+        """JS-рантайм для yt-dlp из воркера (v1.4.8): 'QuickJS-ng 0.18.0'
+        | '' — пустое значит «не найден», часть YouTube-треков может не
+        качаться (бот-стена на урезанном наборе клиентов)."""
+        params = {"cmd": "version"}
+        result, _ = self._run_worker(params, timeout=30)
+        if result is None:
+            result = self._run_inprocess(params)
+        return (result or {}).get("js_runtime", "")
 
     def get_channel_tracks(self, channel_id, limit=50):
         """Видео канала YouTube для профиля артиста (flat, без расшифровки
@@ -565,6 +788,7 @@ class YouTubeAPI:
         chapters_out: если dict — в него пишутся "chapters"/"description",
         извлечённые попутно с скачиванием (v1.4.0: главы на прогресс-баре).
         """
+        self.last_fail_kind = None
         log_info(f"YT: скачивание {url[:60]}...")
         print(f"\n[YT] === НАЧАЛО СКАЧИВАНИЯ YOUTUBE ===")
         print(f"[YT] URL: {url[:80]}...")
@@ -661,6 +885,11 @@ class YouTubeAPI:
                 return "AGE_FAILED"
             if last_err is not None:
                 print(f"[YT] ОШИБКА: {str(last_err)[:200]}")
+                # v1.4.8: бот-стена всеми клиентами — честная подсказка в UI
+                low = str(last_err).lower()
+                if "not a bot" in low or "sign in to confirm" in low:
+                    self.last_fail_kind = "bot_wall"
+                    log_error("YT: бот-стена на всех клиентах — нужны cookies (⚙ -> YouTube)")
             return None
 
         if cancel_check is not None:

@@ -16,6 +16,12 @@ mutagen>=1.47.0
 yt-dlp>=2026.12.12; python_version >= "3.11"
 yt-dlp<2026.10.26; python_version >= "3.9" and python_version < "3.11"
 yt-dlp<2025.6.1; python_version < "3.9"
+# v1.4.8: External JS для yt-dlp (yt.solver.*.js) — БЕЗ этого пакета у yt-dlp
+# не существует ни одного JS-челлендж-провайдера, YouTube-экстрактор живёт
+# на урезанном наборе клиентов (visionos) и ловит бот-стену
+# («Sign in to confirm you're not a bot» = «не качает»). Сам рантайм (qjs) —
+# бинарник рядом с exe, его ставит release_exe.yml (см. packaging/music_player.spec).
+yt-dlp-ejs==0.9.0; python_version >= "3.11"
 # ПИН РАЗМЕРА: 0.8.x тянет ffmpeg v9 (105 MB exe -> zip/7z раздуваются, релиз
 # качается в разы дольше). 0.6.0 несёт ffmpeg 7.1 (87 MB) — современный для
 # yt-dlp (DASH/HLS, libmp3lame, equalizer/alimiter), но не будущий v10/v11.

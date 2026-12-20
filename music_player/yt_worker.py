@@ -31,6 +31,14 @@ yt_dlp импортируется лениво ВНУТРИ функций, по
 ('charmap' codec / cp1251 / cp866). Запуск родителя задаёт PYTHONIOENCODING=utf-8
 (for youtube_api._worker_env), иначе stdin/stdout воркера декодируются
 в локальной кодировке — кириллические запросы превращались в абракадабру.
+
+v1.4.8 — JS-рантайм для YouTube (quickjs-ng рядом с exe):
+новый yt-dlp решает JS-челленджи YouTube (n/sig) внешним рантаймом.
+БЕЗ рантайма экстрактор работает на урезанном наборе клиентов
+(только visionos) — на многих сетях это и есть «Sign in to confirm
+you're not a bot» и «не качает». В portable кладём qjs (~2 MB,
+статически слинкован) рядом с exe: PyInstaller кладёт его в _internal,
+воркер подставляет путь в opts["js_runtimes"] = {"quickjs": {"path": ...}}.
 """
 import os
 import sys
@@ -61,6 +69,68 @@ def prepare_ffmpeg():
         return exe
     except Exception:
         return None
+
+
+# ============================================================
+# JS-РАНТАЙМ (v1.4.8): quickjs-ng для обхода YouTube-проверок
+# ============================================================
+# Порядок поиска: бандл (PyInstaller _internal / exe рядом / каталог модуля)
+# -> PATH. Кэшируется: скачивание зовёт это на каждую попытку клиента.
+_QJS_CACHE = {"path": None, "checked": False}
+
+
+def _qjs_path():
+    """Путь к qjs (quickjs-ng) или None. Бандл ценнее PATH: версия совпадает
+    с той, что проверена в релизе."""
+    if _QJS_CACHE["checked"]:
+        return _QJS_CACHE["path"] or None
+    _QJS_CACHE["checked"] = True
+    import shutil
+    name = "qjs.exe" if os.name == "nt" else "qjs"
+    cands = []
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        cands.append(os.path.join(meipass, name))
+    if getattr(sys, "frozen", False):
+        cands.append(os.path.join(os.path.dirname(sys.executable), name))
+    cands.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), name))
+    for c in cands:
+        if os.path.isfile(c):
+            _QJS_CACHE["path"] = c
+            return c
+    _QJS_CACHE["path"] = shutil.which("qjs") or ""
+    return _QJS_CACHE["path"] or None
+
+
+def js_runtime_opts(opts):
+    """Подмешивает js_runtimes с бандл-ным qjs. Опция пользователя
+    (если когда-нибудь появится в opts) ценнее — не трогаем."""
+    if opts.get("js_runtimes"):
+        return opts
+    p = _qjs_path()
+    if not p:
+        return opts
+    out = dict(opts)
+    out["js_runtimes"] = {"quickjs": {"path": p}}
+    return out
+
+
+def _qjs_version():
+    """'QuickJS-ng 0.18.0' | '' — для ⚙ плеера, без импорта yt_dlp."""
+    p = _qjs_path()
+    if not p:
+        return ""
+    try:
+        import subprocess as sp
+        out = sp.run([p, "--help"], capture_output=True, text=True,
+                     timeout=10).stdout or ""
+        for line in out.splitlines():
+            line = line.strip()
+            if line.lower().startswith("quickjs"):
+                return line
+    except Exception:
+        pass
+    return ""
 
 
 def make_hook(emit=None):
@@ -331,6 +401,9 @@ def cmd_download(params, emit=None):
     cfb = opts.get("cookiesfrombrowser")
     if isinstance(cfb, list):
         opts["cookiesfrombrowser"] = tuple(cfb)
+    # v1.4.8: JS-рантайм из бандла — без него YouTube-экстрактор живёт
+    # на одном урезанном клиенте и ловит бот-стену на многих сетях
+    opts = js_runtime_opts(opts)
     opts.setdefault("progress_hooks", []).append(make_hook(emit))
 
     url = params["url"]
@@ -406,6 +479,9 @@ def cmd_chapters(params, emit=None):
         "socket_timeout": 20,
         "retries": 1,
     }
+    # v1.4.8: главы берутся из полной выгрузки (player response) — она
+    # требует JS-челленджи так же, как скачивание
+    opts = js_runtime_opts(opts)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -441,7 +517,8 @@ def cmd_chapters(params, emit=None):
 # ВЕРСИЯ yt-dlp (для ⚙ плеера, без импорта yt_dlp в главный процесс)
 # ============================================================
 def cmd_version(params, emit=None):
-    return {"status": "ok", "version": _ytdlp_version()}
+    return {"status": "ok", "version": _ytdlp_version(),
+            "js_runtime": _qjs_version()}
 
 
 # ============================================================

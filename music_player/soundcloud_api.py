@@ -178,7 +178,13 @@ class SoundCloudAPI:
 
     def get_user_tracks(self, user_id, limit=50):
         """Треки автора SoundCloud (профиль артиста, v1.3.22).
-        Классический эндпоинт /users/{id}/tracks с тем же client_id."""
+        Классический эндпоинт /users/{id}/tracks с тем же client_id.
+
+        v1.4.11-фикс: эндпоинт перешёл с голого JSON-массива на
+        {"collection": [...], "next_href": ...} (как у поиска). Раньше
+        итерация шла по КЛЮЧАМ словаря ("collection", "next_href") и падала
+        с 'str' object has no attribute 'get' — профиль SC всегда был пуст.
+        Принимаем оба формата: dict с collection и голый массив."""
         if not self.client_id or not user_id:
             return []
         try:
@@ -186,8 +192,15 @@ class SoundCloudAPI:
                            params={"client_id": self.client_id, "limit": limit, "offset": 0},
                            timeout=15)
             r.raise_for_status()
+            data = r.json()
+            # Новый формат: {"collection": [...], "next_href": "..."};
+            # старый: голый массив. Иначе — нечего разбирать.
+            if isinstance(data, dict):
+                items = data.get("collection")
+            else:
+                items = data
             tracks = []
-            for item in r.json() or []:
+            for item in items or []:
                 if not item or item.get("kind") not in (None, "track"):
                     continue
                 tracks.append({

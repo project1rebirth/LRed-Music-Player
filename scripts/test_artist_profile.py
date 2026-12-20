@@ -490,8 +490,25 @@ sc.s = type("Sess", (), {"get": staticmethod(
          "duration": 1000, "artwork_url": None}]),
     )})()
 res = sc.get_user_tracks(555, limit=10)
-check("A/SC: get_user_tracks парсит треки", len(res) == 1 and res[0]["id"] == 1 and res[0]["artist_id"] == 555,
+check("A/SC: get_user_tracks парсит голый массив", len(res) == 1 and res[0]["id"] == 1 and res[0]["artist_id"] == 555,
       str(res)[:100])
+# v1.4.11: живой SC теперь отдаёт {"collection": [...], "next_href": ...} —
+# тот самый формат, который сломал профиль ('str' object has no attribute 'get')
+sc.s = type("Sess", (), {"get": staticmethod(
+    lambda url, params=None, timeout=None: FakeResp({"collection": [
+        {"kind": "track", "id": 2, "title": "U2", "user": {"id": 555, "username": "Автор"},
+         "duration": 2000, "artwork_url": None}], "next_href": "https://api-v2.soundcloud.com/x"}),
+    )})()
+res = sc.get_user_tracks(555, limit=10)
+check("A/SC: get_user_tracks парсит collection-dict", len(res) == 1 and res[0]["id"] == 2 and res[0]["artist_id"] == 555,
+      str(res)[:100])
+sc.s = type("Sess", (), {"get": staticmethod(
+    lambda url, params=None, timeout=None: FakeResp({"collection": [
+        {"kind": "track", "id": 3, "title": "U3", "user": {"id": 555, "username": "Автор"},
+         "duration": 3000, "artwork_url": None}], "next_href": "x2"}),
+    )})()
+res = sc.get_user_tracks(999, limit=10)
+check("A/SC: collection-dict для другого автора", len(res) == 1 and res[0]["id"] == 3, str(res)[:100])
 res = sc.get_user_tracks(None)
 check("A/SC: пустой user_id -> []", res == [], str(res))
 
@@ -517,7 +534,12 @@ ht._get = lambda endpoint, params=None, timeout=15: ([sample_ht] if isinstance(e
 res = ht.search("q", limit=5)
 check("A/HT: search несёт artist_id", res and res[0].get("artist_id") == 124, str(res)[:100])
 res = ht.get_user_tracks(124, limit=5)
-check("A/HT: get_user_tracks парсит", len(res) == 1 and res[0]["artist_id"] == 124, str(res)[:100])
+check("A/HT: get_user_tracks парсит голый массив", len(res) == 1 and res[0]["artist_id"] == 124, str(res)[:100])
+# v1.4.11: SC v2 перешёл на {"collection": [...]} — HT совместим с тем же API,
+# принимаем и его (раньше dict молча считался ошибкой API)
+ht._get = lambda endpoint, params=None, timeout=15: {"collection": [sample_ht]}
+res = ht.get_user_tracks(124, limit=5)
+check("A/HT: get_user_tracks парсит collection-dict", len(res) == 1 and res[0]["artist_id"] == 124, str(res)[:100])
 try:
     ht.get_user_tracks("")
     check("A/HT: пустой id -> исключение", False)

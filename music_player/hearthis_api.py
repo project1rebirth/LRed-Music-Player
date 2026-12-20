@@ -120,13 +120,20 @@ class HearThisAPI:
         """Треки автора HearThis по его user-id (профиль артиста, v1.3.22).
         API совместим с SoundCloud v2: /users/{id}/tracks — без ключей.
         Ошибка лимита с одного IP отдаётся как исключение (в профиле это
-        честный статус ошибки, а не «у артиста пусто»)."""
+        честный статус ошибки, а не «у артиста пусто»).
+        v1.4.11: принимаем и голый массив (сейчас), и {"collection": [...]}
+        (SoundCloud v2 уже перешёл на него — на том же эндпоинте у SC это
+        молча сломало профиль; здесь та же механика, страхуемся заранее)."""
         if not user_id:
             raise ValueError("пустой user_id")
         data = self._get(f"/users/{user_id}/tracks", params={"limit": limit})
-        if isinstance(data, dict):   # неожиданный формат (ошибка API)
-            raise RuntimeError(str(data)[:120])
-        return [self._to_track(t) for t in (data or []) if t][:limit]
+        if isinstance(data, dict):
+            items = data.get("collection")
+            if items is None:   # dict без collection — неожиданный формат (ошибка API)
+                raise RuntimeError(str(data)[:120])
+        else:
+            items = data
+        return [self._to_track(t) for t in (items or []) if t][:limit]
 
     # ------------------------------------------------------------
     # Стрим

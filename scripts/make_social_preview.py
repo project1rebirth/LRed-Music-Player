@@ -100,12 +100,16 @@ def main():
     ]
     draw_chips(draw, sources, 320, F_REG, 25)
 
-    features = [
-        ("Spotify-style synced lyrics", CYAN), ("EQ + Speed/Pitch", MAGENTA),
-        ("9 themes", CYAN), ("Track radio", MAGENTA),
-        ("Auto-source download", CYAN), ("Portable EXE", MAGENTA),
+    features1 = [
+        ("Artist profiles", CYAN), ("Spotify-style lyrics", MAGENTA),
+        ("EQ + Speed/Pitch", CYAN), ("9 themes", MAGENTA),
     ]
-    draw_chips(draw, features, 400, F_REG, 25)
+    draw_chips(draw, features1, 396, F_REG, 25)
+    features2 = [
+        ("Gapless (optional)", MAGENTA), ("Last.fm scrobbling", CYAN),
+        ("Auto-source download", MAGENTA), ("Portable EXE", CYAN),
+    ]
+    draw_chips(draw, features2, 450, F_REG, 25)
 
     # разделитель
     draw.line([(64, 500), (W - 64, 500)], fill=(48, 54, 61), width=2)

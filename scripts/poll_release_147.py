@@ -55,7 +55,10 @@ def show(jobs, only_names=None):
 
 
 def main():
-    ref = api("/git/ref/tags/v1.4.7")["object"]["sha"]
+    obj = api("/git/ref/tags/v1.4.7")["object"]
+    ref = obj["sha"]
+    if obj["type"] == "tag":  # аннотированный тег: нужен SHA коммита
+        ref = api(f"/git/tags/{ref}")["object"]["sha"]
     print("tag v1.4.7 ->", ref[:12])
     built = False
     while time.time() < DEADLINE:

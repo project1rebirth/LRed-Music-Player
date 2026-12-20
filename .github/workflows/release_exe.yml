@@ -7,6 +7,9 @@ name: Portable builds (Windows / Linux / macOS)
 #          Ubuntu 22.04+/Debian 12+/Fedora 36+ и т.д.), tar.gz;
 #   lin-arm — ubuntu-24.04-arm (ARM64: RPi 5, Asahi и прочие SBC) в том же
 #          контейнере, tar.gz;
+#          в обеих Linux-джобах Python 3.12 из deadsnakes (v1.4.7):
+#          yt-dlp>=2026.12.12 требует Python >= 3.11, системный 3.10 в
+#          контейнере не подходит — контейнер остаётся 22.04 ради glibc 2.35;
 #   mac-arm — macos-15 (Apple Silicon; macos-14 удалён 02.11.2026),
 #   mac-intel — macos-15-intel (x86_64; macos-13 удалён 04.12.2025, новый
 #   Intel-лейбл GitHub обещал держать до ухода macOS 15 — осень 2027).
@@ -104,20 +107,26 @@ jobs:
       # git нужен actions/checkout внутри контейнера — ставим ДО checkout
       - name: Install toolchain
         run: |
-          # gcc + python3-dev: pynput тянет evdev (нет wheel под cp310-linux —
-          # собирается cffi на месте, нужны заголовки и компилятор)
+          # gcc + python3.12-dev: pynput тянет evdev (нет wheel — собирается
+          # cffi на месте, нужны заголовки и компилятор).
+          # Python 3.12 из deadsnakes (v1.4.7): yt-dlp>=2026.12.12 требует
+          # Python >= 3.11, системный 3.10 контейнера не подходит.
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip python3-tk gcc python3-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends software-properties-common gcc
+          add-apt-repository -y ppa:deadsnakes/ppa
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3.12 python3.12-venv python3.12-dev python3.12-tk
 
       - uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install -r requirements.txt pyinstaller
+          python3.12 -m ensurepip --upgrade
+          python3.12 -m pip install --upgrade pip
+          python3.12 -m pip install -r requirements.txt pyinstaller
 
       - name: Build portable folder
-        run: pyinstaller --noconfirm --clean packaging/music_player.spec
+        run: python3.12 -m PyInstaller --noconfirm --clean packaging/music_player.spec
 
       - name: Pack tar.gz
         run: tar -czf "dist/LRed_v${{ needs.prepare.outputs.version }}_linux64_portable.tar.gz" -C dist LRed
@@ -138,20 +147,27 @@ jobs:
     steps:
       - name: Install toolchain
         run: |
-          # gcc + python3-dev: pynput тянет evdev (нет wheel под cp310-linux —
-          # собирается cffi на месте, нужны заголовки и компилятор)
+          # gcc + python3.12-dev: pynput тянет evdev (нет wheel — собирается
+          # cffi на месте, нужны заголовки и компилятор).
+          # Python 3.12 из deadsnakes (v1.4.7): yt-dlp>=2026.12.12 требует
+          # Python >= 3.11, системный 3.10 контейнера не подходит.
+          # deadsnakes собирает пакеты и под arm64.
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3-pip python3-tk gcc python3-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends software-properties-common gcc
+          add-apt-repository -y ppa:deadsnakes/ppa
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3.12 python3.12-venv python3.12-dev python3.12-tk
 
       - uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install -r requirements.txt pyinstaller
+          python3.12 -m ensurepip --upgrade
+          python3.12 -m pip install --upgrade pip
+          python3.12 -m pip install -r requirements.txt pyinstaller
 
       - name: Build portable folder
-        run: pyinstaller --noconfirm --clean packaging/music_player.spec
+        run: python3.12 -m PyInstaller --noconfirm --clean packaging/music_player.spec
 
       - name: Pack tar.gz
         run: tar -czf "dist/LRed_v${{ needs.prepare.outputs.version }}_linux_arm64_portable.tar.gz" -C dist LRed

@@ -522,11 +522,476 @@ def cmd_version(params, emit=None):
 
 
 # ============================================================
+# RUNTIME yt-dlp (v1.4.10) — свежий бинарник вместо зашитого модуля
+# ============================================================
+# Хрупкость старой схемы: yt_dlp зашит в релиз плеера, YouTube ломает
+# экстрактор между релизами — и скачивание умирает до следующей сборки.
+# Лечение: ytdlp_runtime держит СВЕЖИЙ standalone-бинарник с GitHub-релизов
+# (качает сам плеер: кнопка в ⚙ + автоисцеление при поломке скачивания).
+# Воркер маршрутизирует команды: бинарник есть и новее встроенного модуля —
+# работаем через его CLI (те же flat-выдачи и протокол результата), иначе —
+# встроенный python-путь. Совместимость CLI-выдачи с python-путью даёт
+# _entry_to_track / _finalize_download / _channel_display_name — общие.
+import subprocess
+import threading
+
+_RUNTIME_CACHE = {"checked": False, "bin": None}
+_CLI_VER = {}
+
+
+class _RuntimeBroken(Exception):
+    """Runtime-бинарник не запускается — чистим и возвращаемся в python-путь."""
+
+
+def _bundled_ytdlp_version():
+    try:
+        import yt_dlp
+        return getattr(yt_dlp.version, "__version__", "")
+    except Exception:
+        return ""
+
+
+def _runtime_bin():
+    """Путь к runtime-бинарнику | None. Правило: есть файл, маркер его версии
+    новее встроенного модуля (или встроенный не читается вовсе). Живой ли
+    бинарник, проверяем ЛЕНИВО — только при реальном запуске (каждый вызов
+    воркера не должен платить ~0.5с за `--version`)."""
+    if _RUNTIME_CACHE["checked"]:
+        return _RUNTIME_CACHE["bin"]
+    _RUNTIME_CACHE["checked"] = True
+    try:
+        import ytdlp_runtime as rt
+        marker = rt.read_marker() or {}
+        mv = rt.version_tuple(str(marker.get("version") or ""))
+        if mv and os.path.isfile(rt.binary_path()):
+            bv = rt.version_tuple(_bundled_ytdlp_version())
+            if not bv or mv > bv:
+                _RUNTIME_CACHE["bin"] = rt.binary_path()
+    except Exception:
+        _RUNTIME_CACHE["bin"] = None
+    return _RUNTIME_CACHE["bin"]
+
+
+def cli_version_of(bin_path):
+    """Версия бинарника (кэш на процесс). Пустой ответ = бинарник бит —
+    вычистить и уйти в встроенный модуль (_RuntimeBroken)."""
+    if bin_path not in _CLI_VER:
+        try:
+            import ytdlp_runtime as rt
+            v = rt._run_version(bin_path)
+            if not v:
+                if not rt.ensure_usable():
+                    _RUNTIME_CACHE["bin"] = None
+                raise _RuntimeBroken("runtime-бинарник не отвечает (--version)")
+            _CLI_VER[bin_path] = v
+        except _RuntimeBroken:
+            raise
+        except Exception:
+            _CLI_VER[bin_path] = ""
+    return _CLI_VER[bin_path]
+
+
+def _runtime_version_label():
+    """Версия для поля ytdlp_version у CLI-результатов — из маркера (без
+    лишнего `--version` на каждый запуск воркера; точность — наша же запись)."""
+    try:
+        import ytdlp_runtime as rt
+        return str((rt.read_marker() or {}).get("version") or "")
+    except Exception:
+        return ""
+
+
+def _cli_env():
+    """Окружение для CLI-потомка: UTF-8 + qjs рядом с exe в PATH —
+    свежий yt-dlp найдёт JS-рантайм для челленджей без нашей подсказки."""
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    qjs = _qjs_path()
+    if qjs:
+        d = os.path.dirname(qjs)
+        if d and d not in env.get("PATH", ""):
+            env["PATH"] = d + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _cli_spawn(bin_path, args, stderr_to=None):
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        return subprocess.Popen([bin_path] + list(args), stdout=subprocess.PIPE,
+                                stderr=stderr_to or subprocess.DEVNULL,
+                                text=True, encoding="utf-8", env=_cli_env(), **kw)
+    except OSError as e:
+        # Бинарник умер на диске (битый/удалён) — вычистить и уйти в python-путь
+        try:
+            import ytdlp_runtime as rt
+            if not rt.ensure_usable():
+                _RUNTIME_CACHE["bin"] = None
+        except Exception:
+            pass
+        raise _RuntimeBroken(str(e))
+
+
+def _cli_extract_json(bin_path, args):
+    """CLI -> построчный JSON из stdout (список dict). Для flat-выдач."""
+    proc = _cli_spawn(bin_path, args)
+    out = []
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                out.append(json.loads(line))
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=15)
+        except Exception:
+            proc.kill()
+    finally:
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
+    return out
+
+
+def _cli_common_args():
+    return ["--no-check-certificate", "--no-warnings", "--quiet",
+            "--socket-timeout", "20", "--retries", "2"]
+
+
+def _cli_search_meta(bin_path, ydl_args, limit):
+    """Общая обвязка flat-выдачи: список -> треки плеера (без не-видео id)."""
+    lines = _cli_extract_json(bin_path, _cli_common_args()
+                              + ["--flat-playlist", "--dump-json",
+                                 "--playlist-end", str(limit)] + ydl_args)
+    tracks = []
+    for e in lines:
+        if not e or not e.get("title"):
+            continue
+        vid = str(e.get("id") or "")
+        if len(vid) != 11 or vid.startswith(("UC", "PL", "RD")):
+            continue
+        e.setdefault("url", f"https://www.youtube.com/watch?v={vid}")
+        tracks.append(_entry_to_track(e))
+    return tracks
+
+
+def cli_search(bin_path, params):
+    """CLI-поиск: web-выдача -> фолбэк страница YouTube Music (как python-путь)."""
+    limit = int(params.get("limit") or 15)
+    query = str(params.get("query") or "")
+    backend, tracks, last_err = "web", [], ""
+    try:
+        tracks = _cli_search_meta(bin_path, [f"ytsearch{limit}:{query}"], limit)
+        # web-выдача приходит в том же flat-формате; фильтр не-видео id —
+        # в cli_search_meta, но для ytsearch отфильтровывать целиком нельзя:
+        # там просто видео, все проходят фильтр по длине id.
+    except Exception as e:
+        last_err = str(e)
+        tracks = []
+    if not tracks:
+        from urllib.parse import quote
+        try:
+            tracks = _cli_search_meta(
+                bin_path, ["https://music.youtube.com/search?q=" + quote(query)], limit)
+            backend = "music"
+            tracks = tracks[:limit]
+        except Exception:
+            tracks = []
+    result = {"status": "ok", "tracks": tracks, "backend": backend,
+              "ytdlp_version": _runtime_version_label(), "engine": "runtime-cli"}
+    if last_err:
+        result["web_err"] = last_err[:200]
+    return result
+
+
+def cli_channel(bin_path, params):
+    """CLI-профиль артиста: --dump-single-json даёт title + entries одним выстрелом."""
+    limit = int(params.get("limit") or 50)
+    channel_id = str(params.get("channel_id") or "").strip()
+    if not channel_id:
+        return {"status": "error", "err": "пустой channel_id"}
+    if channel_id.startswith("http"):
+        url = channel_id.rstrip("/") + "/videos"
+    else:
+        url = f"https://www.youtube.com/channel/{channel_id}/videos"
+    data = _cli_extract_json(
+        bin_path, _cli_common_args() + ["--flat-playlist", "--dump-single-json",
+                                        "--playlist-end", str(limit), url])
+    info = data[0] if data else {}
+    entries = list(info.get("entries") or [])
+    ch_name = _channel_display_name(info.get("title"))
+    ch_id = info.get("channel_id") or channel_id
+    tracks = []
+    for e in entries:
+        if not e:
+            continue
+        t = _entry_to_track(e)
+        if t.get("artist") in ("", "YouTube") and ch_name:
+            t["artist"] = ch_name
+        if not t.get("artist_id") and ch_id:
+            t["artist_id"] = ch_id
+        tracks.append(t)
+    return {"status": "ok", "tracks": tracks,
+            "ytdlp_version": _runtime_version_label(), "engine": "runtime-cli"}
+
+
+def cli_playlist(bin_path, params):
+    """CLI-плейлист/радио: те же флаги, один JSON с entries."""
+    limit = int(params.get("limit") or 500)
+    url = str(params.get("url") or "").strip()
+    if not url:
+        return {"status": "error", "err": "пустой url"}
+    data = _cli_extract_json(
+        bin_path, _cli_common_args() + ["--flat-playlist", "--dump-single-json",
+                                        "--playlist-end", str(limit), url])
+    info = data[0] if data else {}
+    entries = list(info.get("entries") or [])
+    flat = []
+    for e in entries:
+        if e and isinstance(e.get("entries"), list):
+            flat.extend(e2 for e2 in e["entries"] if e2)
+        elif e:
+            flat.append(e)
+    tracks = [_entry_to_track(e) for e in flat[:limit] if e and e.get("title")]
+    return {"status": "ok", "name": info.get("title") or "", "tracks": tracks,
+            "ytdlp_version": _runtime_version_label(), "engine": "runtime-cli"}
+
+
+def cli_chapters(bin_path, params):
+    """CLI-главы: полный info-json без скачивания."""
+    url = str(params.get("url") or "").strip()
+    if not url:
+        return {"status": "error", "err": "пустой url"}
+    data = _cli_extract_json(bin_path, _cli_common_args()
+                             + ["--skip-download", "--dump-json", url])
+    info = data[0] if data else {}
+    chapters = []
+    try:
+        for c in info.get("chapters") or []:
+            st = c.get("start_time")
+            if st is None:
+                continue
+            chapters.append({"start": float(st),
+                             "end": float(c["end_time"]) if c.get("end_time") is not None else None,
+                             "title": (c.get("title") or "").strip()[:80]})
+    except Exception:
+        chapters = []
+    duration = 0
+    try:
+        duration = float(info.get("duration") or 0)
+    except Exception:
+        pass
+    return {"status": "ok", "chapters": chapters,
+            "description": (info.get("description") or "")[:40000],
+            "duration": duration}
+
+
+def _cli_opts_to_args(opts):
+    """Dict-opts python-пути -> CLI-флаги. Переводим только то, что реально
+    приходит из youtube_api.download_track / _build_attempts."""
+    args = []
+    if opts.get("nocheckcertificate"):
+        args += ["--no-check-certificates"]
+    if opts.get("quiet"):
+        args += ["--quiet"]
+    if opts.get("no_warnings"):
+        args += ["--no-warnings"]
+    if opts.get("noplaylist"):
+        args += ["--no-playlist"]
+    if opts.get("socket_timeout"):
+        args += ["--socket-timeout", str(int(opts["socket_timeout"]))]
+    if opts.get("retries"):
+        args += ["--retries", str(int(opts["retries"]))]
+    if opts.get("format"):
+        args += ["--format", str(opts["format"])]
+    if opts.get("concurrent_fragment_downloads"):
+        # CLI-флаг называется --concurrent-fragments (в python-opts — concurrent_fragment_downloads)
+        args += ["--concurrent-fragments", str(int(opts["concurrent_fragment_downloads"]))]
+    if opts.get("http_chunk_size"):
+        args += ["--http-chunk-size", str(int(opts["http_chunk_size"]))]
+    if opts.get("ffmpeg_location"):
+        args += ["--ffmpeg-location", str(opts["ffmpeg_location"])]
+    cfb = opts.get("cookiesfrombrowser")
+    if cfb:
+        args += ["--cookies-from-browser", ":".join(str(x) for x in cfb if x)]
+    elif opts.get("cookiefile"):
+        args += ["--cookies", str(opts["cookiefile"])]
+    for ex, kv in (opts.get("extractor_args") or {}).items():
+        if not isinstance(kv, dict):
+            continue
+        parts = []
+        for k, v in kv.items():
+            vals = ",".join(str(x) for x in v) if isinstance(v, list) else str(v)
+            parts.append(f"{k}={vals}")
+        if parts:
+            args += ["--extractor-args", f"{ex}:{'&'.join(parts)}"]
+    for pp in opts.get("postprocessors") or []:
+        if pp.get("key") == "FFmpegExtractAudio":
+            args += ["--extract-audio", "--audio-format", str(pp.get("preferredcodec") or "mp3"),
+                     "--audio-quality", str(pp.get("preferredquality") or "192")]
+    if opts.get("outtmpl"):
+        args += ["--output", str(opts["outtmpl"])]
+    return args
+
+
+def cli_download(bin_path, params, emit=None):
+    """CLI-скачивание. Прогресс — через --progress-template в НАШ протокол
+    @@PROG@done|total (эстимейт третьим полем, total приоритетнее);
+    итог — --dump-json --no-simulate: одна строка JSON ПОСЛЕ обработки несёт
+    filepath, главы и описание (всё, что python-путь брал из info)."""
+    emit = emit or _emit_prog
+    url = params["url"]
+    base_path = params["base_path"]
+    opts = dict(params.get("opts") or {})
+    args = _cli_opts_to_args(opts) + [
+        "--newline", "--progress", "--progress-template",
+        "download:@@PROG@%(progress.downloaded_bytes)s|%(progress.total_bytes)s"
+        "|%(progress.total_bytes_estimate)s",
+        "--dump-json", "--no-simulate", url,
+    ]
+    proc = _cli_spawn(bin_path, args, stderr_to=subprocess.PIPE)
+    print(f"@@CHILD@{proc.pid}", flush=True)  # родитель добьёт потомка при отмене
+
+    errbuf = {"s": ""}
+
+    def _pump_err():
+        try:
+            for line in proc.stderr:
+                errbuf["s"] = (errbuf["s"] + line)[-2000:]
+        except Exception:
+            pass
+
+    terr = threading.Thread(target=_pump_err, daemon=True)
+    terr.start()
+
+    info = None
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if line.startswith("@@PROG@"):
+                parts = line[7:].split("|")
+
+                def _num(s):
+                    try:
+                        return int(float(s)) if s and s != "NA" else 0
+                    except Exception:
+                        return 0
+
+                done = _num(parts[0]) if parts else 0
+                tot = _num(parts[1]) if len(parts) > 1 else 0
+                if not tot:
+                    tot = _num(parts[2]) if len(parts) > 2 else 0
+                try:
+                    emit(done, tot)
+                except TypeError:
+                    try:
+                        emit(done)
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+            elif line.startswith("{"):
+                try:
+                    info = json.loads(line)  # последняя строка JSON — финальная
+                except Exception:
+                    pass
+        try:
+            proc.wait(timeout=20)
+        except Exception:
+            proc.kill()
+    finally:
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
+        try:
+            proc.stderr.close()
+        except Exception:
+            pass
+    terr.join(timeout=2.0)
+
+    saved = _finalize_download(info, base_path)
+    if saved and os.path.exists(saved):
+        size = os.path.getsize(saved)
+        if size >= 100 * 1024:
+            chapters, description = [], ""
+            try:
+                for c in (info or {}).get("chapters") or []:
+                    st = c.get("start_time")
+                    if st is None:
+                        continue
+                    chapters.append({"start": float(st),
+                                     "end": float(c["end_time"]) if c.get("end_time") is not None else None,
+                                     "title": (c.get("title") or "").strip()[:80]})
+            except Exception:
+                chapters = []
+            try:
+                description = (info.get("description") or "")[:40000]
+            except Exception:
+                pass
+            return {"status": "ok", "path": saved, "size": size,
+                    "chapters": chapters, "description": description}
+        _rm_quiet(saved)
+        return {"status": "error", "err": f"файл слишком мал ({size} байт)"}
+
+    err_tail = (errbuf["s"] or "").strip()
+    low = err_tail.lower()
+    if any(x in low for x in ("age-restricted", "age restricted", "confirm your age",
+                              "inappropriate")):
+        return {"status": "age_restricted"}
+    err = err_tail.splitlines()[-1][:300] if err_tail else \
+        (f"yt-dlp (runtime) вернул код {proc.returncode}" if proc.returncode
+         else "файл не появился на диске")
+    return {"status": "error", "err": err}
+
+
+def _rm_quiet(path):
+    try:
+        os.remove(path)
+    except Exception:
+        pass
+
+
+def cli_version(bin_path):
+    return {"status": "ok", "version": cli_version_of(bin_path),
+            "js_runtime": _qjs_version(), "engine": "runtime-cli"}
+
+
+# ============================================================
 # ВХОД
 # ============================================================
 def run_params(params, emit=None):
-    """Точка входа для обоих режимов (subprocess и in-process fallback)."""
+    """Точка входа для обоих режимов (subprocess и in-process fallback).
+    v1.4.10: если есть свежий runtime-бинарник yt-dlp — команды идут через
+    его CLI (см. выше); ломаться это не должно никогда: не запускается —
+    вычистим и вернёмся к встроенному модулю."""
     cmd = params.get("cmd")
+    bin_path = _runtime_bin()
+    if bin_path:
+        try:
+            if cmd == "search":
+                return cli_search(bin_path, params)
+            if cmd == "channel":
+                return cli_channel(bin_path, params)
+            if cmd == "playlist":
+                return cli_playlist(bin_path, params)
+            if cmd == "version":
+                return cli_version(bin_path)
+            if cmd == "chapters":
+                return cli_chapters(bin_path, params)
+            if cmd == "download":
+                return cli_download(bin_path, params, emit)
+        except _RuntimeBroken:
+            pass  # бинарник вычищен — ниже отработает встроенный python-путь
+        except Exception as e:
+            # CLI не смог (сеть/структура). Дублировать попытку встроенным
+            # модулем смысла нет: та же сеть и тот же YouTube.
+            return {"status": "error", "err": f"runtime yt-dlp: {str(e)[:280]}"}
     if cmd == "search":
         return cmd_search(params, emit)
     if cmd == "channel":

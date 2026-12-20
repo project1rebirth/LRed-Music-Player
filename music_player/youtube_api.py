@@ -37,6 +37,13 @@ v1.4.9:
   прочее — метка живёт во вторичной колонке): песни наверх, видео ниже,
   не-музыка в хвост; порядок документа внутри ранга сохраняется. Поиск
   снова музыкальный — это и есть «ютуб мьюзик» (запрос пользователя).
+
+v1.4.10 (фикс хрупкости):
+- Скачивание умерло на «устаревшем экстракторе» (YouTube поменял внутрен-
+  ности, yt-dlp релиза стар) — плеер САМ качает свежий standalone yt-dlp
+  (ytdlp_runtime, sha256-проверка) и повторяет попытку; галка в ⚙,
+  по умолчанию включена. Отменённое скачивание больше не оставляет
+  сирот-потомков: воркер печатает @@CHILD@<pid>, родитель добивает оба.
 """
 import os
 import sys
@@ -94,6 +101,16 @@ KNOWN_BROWSERS = {"chrome", "chromium", "firefox", "edge", "opera", "brave",
 # Ошибки, при которых стоит попробовать другой player_client
 RETRY_HINTS = ("not a bot", "sign in to confirm", "unable to extract player",
                "player response", "nsig", "age-restricted", "confirm your age")
+
+# v1.4.10: ошибки «экстрактор устарел, а не сеть/бот-стена» — YouTube
+# поменял внутренности, yt-dlp релиза их не понимает. Ровно на них
+# работает самоисцеление (runtime-обновление yt-dlp).
+OUTDATED_HINTS = ("signature extraction", "nsig extraction", "unable to extract",
+                  "player response", "sabr streaming", "no formats found")
+
+# v1.4.10: самоисцеление включено по умолчанию (галка ⚙ -> youtube.auto_update;
+# main.py перекладывает конфиг сюда при старте и сохранении настроек).
+AUTO_HEAL = True
 
 SEARCH_TIMEOUT_S = 60       # на одну попытку поиска
 DOWNLOAD_TIMEOUT_S = 600    # на одну попытку скачивания (страховка от зависшего воркера)
@@ -202,6 +219,52 @@ def worker_env():
     # PYTHONUTF8 мог остаться "0" в окружении — форсируем режим UTF-8 целиком
     env["PYTHONUTF8"] = "1"
     return env
+
+
+def _kill_pid(pid):
+    """Добивает потомок воркера (CLI yt-dlp), чтобы отменённое скачивание
+    не жило сиротой после kill воркера. Безопасно для несуществующих pid."""
+    try:
+        pid = int(pid or 0)
+    except Exception:
+        return
+    if pid <= 0:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           capture_output=True, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            import signal
+            os.kill(pid, signal.SIGKILL)
+    except Exception:
+        pass
+
+
+def _handle_worker_line(line, box, progress_callback=None):
+    """Одна строка stdout воркера -> состояние бокса (unit-тестируется).
+    Протокол: @@RESULT@{json} | @@PROG@done|total | @@CHILD@pid."""
+    line = (line or "").strip()
+    if line.startswith("@@RESULT@"):
+        try:
+            box["result"] = json.loads(line[len("@@RESULT@"):])
+            return True  # финальная строка — чтение можно останавливать
+        except Exception:
+            return False
+    if line.startswith("@@PROG@") and callable(progress_callback):
+        try:
+            done_s, _, tot_s = line[len("@@PROG@"):].partition("|")
+            progress_callback(int(done_s or 0), int(tot_s or 0))
+        except Exception:
+            pass
+        return False
+    if line.startswith("@@CHILD@"):
+        try:
+            box["child"] = int(line[len("@@CHILD@"):].strip())
+        except Exception:
+            pass
+    return False
 
 
 # Ниже этой версии yt-dlp поиск на YouTube может молча приходить ПУСТЫМ
@@ -552,24 +615,13 @@ class YouTubeAPI:
         except Exception as e:
             log_error("YT worker: не удалось передать параметры", e)
 
-        box = {"result": None}
+        box = {"result": None, "child": None}
 
         def reader():
             try:
                 for line in proc.stdout:
-                    line = line.strip()
-                    if line.startswith("@@RESULT@"):
-                        try:
-                            box["result"] = json.loads(line[len("@@RESULT@"):])
-                        except Exception:
-                            pass
+                    if _handle_worker_line(line, box, progress_callback):
                         break
-                    if line.startswith("@@PROG@") and callable(progress_callback):
-                        try:
-                            done_s, _, tot_s = line[len("@@PROG@"):].partition("|")
-                            progress_callback(int(done_s or 0), int(tot_s or 0))
-                        except Exception:
-                            pass
             except Exception:
                 pass
 
@@ -602,6 +654,9 @@ class YouTubeAPI:
                 proc.kill()
             except Exception:
                 pass
+            # v1.4.10: у воркера-CLI есть свой потомок (yt-dlp бинарник) —
+            # добиваем и его, отменённое скачивание не должно жить сиротой
+            _kill_pid(box.get("child"))
         try:
             proc.wait(timeout=5)
         except Exception:
@@ -648,8 +703,17 @@ class YouTubeAPI:
 
         if not result or result.get("status") != "ok":
             err = (result or {}).get("err", "нет ответа воркера")
-            log_error(f"YT: ошибка поиска: {err[:120]}")
-            return []
+            # v1.4.10: запасной поиск умер на устаревшем экстракторе —
+            # самоисцеление (свежий yt-dlp) и одна повторная попытка
+            if self._heal_on_outdated(err):
+                log_info("YT: yt-dlp обновлён (runtime) — повтор запасного поиска")
+                result, _ = self._run_worker(params, timeout=SEARCH_TIMEOUT_S)
+                if result is None:
+                    result = self._run_inprocess(params)
+            if not result or result.get("status") != "ok":
+                err = (result or {}).get("err", "нет ответа воркера")
+                log_error(f"YT: ошибка поиска: {err[:120]}")
+                return []
 
         tracks = result.get("tracks", [])
         self._warn_old_ytdlp(result.get("ytdlp_version", ""))
@@ -681,6 +745,60 @@ class YouTubeAPI:
         if result is None:
             result = self._run_inprocess(params)
         return (result or {}).get("version", "")
+
+    def probe_runtime(self):
+        """Runtime-бинарник yt-dlp (v1.4.10, для ⚙): {"installed", "latest"}
+        | None, если модуля нет. Сеть может отсутствовать — latest=None."""
+        try:
+            import ytdlp_runtime as rt
+        except Exception:
+            return None
+        st = {"installed": "", "latest": None}
+        try:
+            st["installed"] = rt.installed_version()
+        except Exception:
+            pass
+        try:
+            rel = rt.latest_release()
+            if rel:
+                st["latest"] = rel.get("version") or ""
+        except Exception:
+            pass
+        return st
+
+    @staticmethod
+    def _looks_outdated(err_str):
+        """Ошибка похожа на «YouTube поменял внутренности, yt-dlp стар»
+        (а не сеть/бот-стена/снесённое видео)."""
+        s = str(err_str or "").lower()
+        return any(x in s for x in OUTDATED_HINTS)
+
+    def _heal_on_outdated(self, err_str, cancel_check=None, progress_callback=None):
+        """v1.4.10 самоисцеление: при ошибке устаревшего экстрактора и включённой
+        галке ⚙ качаем свежий runtime-yt-dlp (sha256-проверка, официальный
+        релиз yt-dlp). Возвращает True, если обновление удалось и воркер
+        теперь будет работать через свежий бинарник."""
+        if not AUTO_HEAL or not self._looks_outdated(err_str):
+            return False
+        try:
+            import ytdlp_runtime as rt
+        except Exception:
+            return False
+        try:
+            rel = rt.latest_release()
+            if not rel or not rel.get("version"):
+                return False  # сеть недоступна — лечить нечем
+            cur = rt.installed_version()
+            if _version_tuple(cur) >= _version_tuple(rel["version"]):
+                return False  # runtime уже свежий — поломка не в версии yt-dlp
+            log_info(f"YT: yt-dlp устарел ({cur or 'бандл'}) — самоисцеление: "
+                     f"качаю {rel['version']} (~{int(rel.get('size') or 0) / 1e6:.0f} MB)")
+            info = rt.download(progress_cb=progress_callback, cancel_check=cancel_check)
+            log_info(f"YT: runtime yt-dlp {info.get('version')} установлен — нужен повтор")
+            return True
+        except Exception as e:
+            log_error(f"YT: самоисцеление не удалось: {str(e)[:140]}")
+            return False
 
     def probe_js_runtime(self):
         """JS-рантайм для yt-dlp из воркера (v1.4.8): 'QuickJS-ng 0.18.0'
@@ -817,7 +935,7 @@ class YouTubeAPI:
     # ============================================================
     def download_track(self, url, output_path, progress_callback=None,
                        cancel_check=None, allow_explicit=False, cookies=None,
-                       chapters_out=None):
+                       chapters_out=None, _healed=False):
         """
         Скачивает аудио с YouTube и конвертирует в MP3 через встроенный ffmpeg.
         Возвращает: путь к файлу | "AGE_RESTRICTED" (18+ запрещён в настройках)
@@ -828,6 +946,8 @@ class YouTubeAPI:
         cancel_check() -> True — мгновенная отмена (пользователь выбрал другой трек).
         chapters_out: если dict — в него пишутся "chapters"/"description",
         извлечённые попутно с скачиванием (v1.4.0: главы на прогресс-баре).
+        _healed: внутренний — уже прошли через runtime-обновление yt-dlp,
+        второй раз самоисцеляться не делаем (иначе цикл при вечной поломке).
         """
         self.last_fail_kind = None
         log_info(f"YT: скачивание {url[:60]}...")
@@ -931,6 +1051,21 @@ class YouTubeAPI:
                 if "not a bot" in low or "sign in to confirm" in low:
                     self.last_fail_kind = "bot_wall"
                     log_error("YT: бот-стена на всех клиентах — нужны cookies (⚙ -> YouTube)")
+                elif self._looks_outdated(last_err):
+                    # v1.4.10: экстрактор устарел (YouTube поменял внутренности,
+                    # yt-dlp релиза их не понимает). Пытаемся самоисцелиться:
+                    # свежий standalone yt-dlp -> повтор цепочки ОДИН раз.
+                    self.last_fail_kind = "outdated"
+                    if not _healed and self._heal_on_outdated(
+                            last_err, cancel_check=cancel_check,
+                            progress_callback=progress_callback):
+                        log_info("YT: yt-dlp обновлён (runtime) — повтор скачивания")
+                        return self.download_track(
+                            url, output_path,
+                            progress_callback=progress_callback,
+                            cancel_check=cancel_check,
+                            allow_explicit=allow_explicit, cookies=cookies,
+                            chapters_out=chapters_out, _healed=True)
             return None
 
         if cancel_check is not None:

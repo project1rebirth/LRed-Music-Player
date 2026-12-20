@@ -384,10 +384,15 @@ I18N = {
         "artist_hint": "Подсказка: двойной клик по колонке «Артист» открывает профиль",
         "set_ytdlp_ver": "Версия yt-dlp: {}",
         "set_ytdlp_update": "Обновить yt-dlp (pip)",
+        "set_ytdlp_runtime": "Скачать свежий yt-dlp (runtime)",
         "set_ytdlp_updating": "Обновляем yt-dlp...",
         "set_ytdlp_done": "yt-dlp обновлён до {}",
+        "set_ytdlp_current": "yt-dlp уже свежий ({})",
         "set_ytdlp_fail": "Не удалось обновить yt-dlp ({}), сделайте это вручную: pip install -U yt-dlp",
         "set_ytdlp_old": " (устарел — поиск YouTube может не работать, обновите)",
+        "set_ytdlp_runtime_ver": "\nRuntime yt-dlp: {} (свежий, воркер использует его)",
+        "set_ytdlp_autoheal": "Автообновлять yt-dlp при поломке скачивания (YouTube меняет внутренности — плеер сам скачает свежий)",
+        "yt_outdated": "[YOUTUBE] yt-dlp устарел: обнови в ⚙ («Скачать свежий yt-dlp») или подожди — плеер попробует сам; трек возьмётся с другого источника",
         "set_js_ok": "\nJS-рантайм для YouTube: {} — обход проверок работает",
         "set_js_missing": "\nJS-рантайм не найден — часть YouTube-треков может не качаться",
         "tooltip_play_all": "Воспроизвести всё избранное",
@@ -699,10 +704,15 @@ I18N = {
         "artist_hint": "Tip: double-click the Artist column to open the profile",
         "set_ytdlp_ver": "yt-dlp version: {}",
         "set_ytdlp_update": "Update yt-dlp (pip)",
+        "set_ytdlp_runtime": "Download fresh yt-dlp (runtime)",
         "set_ytdlp_updating": "Updating yt-dlp...",
         "set_ytdlp_done": "yt-dlp updated to {}",
+        "set_ytdlp_current": "yt-dlp is up to date ({})",
         "set_ytdlp_fail": "Failed to update yt-dlp ({}); do it manually: pip install -U yt-dlp",
         "set_ytdlp_old": " (outdated — YouTube search may fail, please update)",
+        "set_ytdlp_runtime_ver": "\nRuntime yt-dlp: {} (fresh, used by the worker)",
+        "set_ytdlp_autoheal": "Auto-update yt-dlp when downloading breaks (YouTube changes internals — the player fetches a fresh one itself)",
+        "yt_outdated": "[YOUTUBE] yt-dlp is outdated: update in ⚙ (“Download fresh yt-dlp”) or wait — the player will try itself; the track will be fetched from another source",
         "set_js_ok": "\nJS runtime for YouTube: {} — checks are solved locally",
         "set_js_missing": "\nNo JS runtime — some YouTube tracks may fail to download",
         "tooltip_play_all": "Play all favorites",
@@ -1187,6 +1197,14 @@ class LRed:
         ycfg = self.config.get("youtube", {})
         self.yt18_enabled = bool(ycfg.get("allow_explicit", False))
         self.yt_cookies = str(ycfg.get("cookies", "") or "")
+        # v1.4.10: самоисцеление yt-dlp (runtime-обновление при поломке
+        # скачивания) — флаг живёт в youtube_api, читается воркером-потомком
+        self.yt_auto_update = bool(ycfg.get("auto_update", True))
+        try:
+            import youtube_api as _yta
+            _yta.AUTO_HEAL = self.yt_auto_update
+        except Exception:
+            pass
         # SoundCloud: ручной client_id из настроек (внутри SoundCloudAPI читает сам)
         self.sc_cid_manual = str(self.config.get("soundcloud", {}).get("client_id") or "")
 
@@ -4574,6 +4592,10 @@ class LRed:
                         # v1.4.8: бот-стена всеми клиентами — честная подсказка
                         if getattr(self.yt_api, "last_fail_kind", "") == "bot_wall":
                             self._request_fallback(track, depth, self.t("yt_bot_wall"))
+                        elif getattr(self.yt_api, "last_fail_kind", "") == "outdated":
+                            # v1.4.10: yt-dlp устарел — самоисцеление уже
+                            # пробовалось и не помогло (сеть?), честно скажем
+                            self._request_fallback(track, depth, self.t("yt_outdated"))
                         else:
                             self._request_fallback(track, depth, self.t("error_download", "YT"))
                         return
@@ -7822,10 +7844,21 @@ class LRed:
                  highlightbackground=COLORS["border"]),
                  bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border"
                  ).pack(fill="x", padx=16, ipady=3)
+        # v1.4.10: самоисцеление yt-dlp — по умолчанию включено
+        var_yt_autoheal = tk.BooleanVar(value=bool(getattr(self, "yt_auto_update", True)))
+        dlg(tk.Checkbutton(win, text=self.t("set_ytdlp_autoheal"), variable=var_yt_autoheal,
+                       bg=COLORS["bg"], fg=COLORS["fg"],
+                       selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
+                       activeforeground=COLORS["fg"], highlightthickness=0,
+                       font=(self.ui_family, 9), anchor="w", wraplength=420,
+                       justify=tk.LEFT),
+                       bg="bg", fg="fg", selectcolor="bg_tertiary",
+                       activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
 
         # ===== yt-dlp: версия + обновление одной кнопкой (v1.3.22) =====
         # Устаревший yt-dlp -> YouTube-поиск молча приходит пустым. Версию
-        # узнаём в воркере (yt_dlp живёт и умирает в потомке), обновляем pip'ом.
+        # узнаём в воркере (yt_dlp живёт и умирает в потомке), обновляем
+        # pip'ом (исходники) или runtime-бинарником (portable, v1.4.10).
         ytdlp_ver_lbl = dlg(tk.Label(win, text=self.t("set_ytdlp_ver", "..."),
                              bg=COLORS["bg"], fg=COLORS["fg_secondary"],
                              font=(self.ui_family, 9), anchor="w"),
@@ -7834,14 +7867,17 @@ class LRed:
 
         from youtube_api import _version_tuple, MIN_YTDLP_VERSION
 
-        def _set_ytdlp_ver_label(ver, js_runtime=""):
+        def _set_ytdlp_ver_label(ver, js_runtime="", runtime_ver=""):
             try:
                 vt = _version_tuple(ver)
-                old = bool(vt) and vt < MIN_YTDLP_VERSION
+                # runtime-бинарник новее встроенного — встроенный «устарел» не помеха
+                old = bool(vt) and vt < MIN_YTDLP_VERSION and not _version_tuple(runtime_ver)
                 # v1.4.8: рядом с версией виден и JS-рантайм — без него
                 # часть YouTube-треков может не качаться (бот-стена)
                 extra = self.t("set_js_ok", js_runtime) if js_runtime \
                     else (self.t("set_js_missing") if ver else "")
+                if runtime_ver:
+                    extra += self.t("set_ytdlp_runtime_ver", runtime_ver)
                 ytdlp_ver_lbl.configure(text=self.t("set_ytdlp_ver", ver or "?")
                                         + (self.t("set_ytdlp_old") if old else "")
                                         + extra)
@@ -7854,12 +7890,17 @@ class LRed:
                         bg="btn_bg", fg="fg")
         ytdlp_btn.pack(anchor="w", padx=16, pady=(2, 0))
 
-        def _update_ytdlp_done(ok, ver, err="", jsrt=""):
+        def _update_ytdlp_done(ok, ver, err="", jsrt="", up_to_date=False):
             try:
-                ytdlp_btn.configure(state="normal", text=self.t("set_ytdlp_update"))
-                _set_ytdlp_ver_label(ver, jsrt)
-                self.status_label.configure(text=self.t("set_ytdlp_done", ver) if ok and ver
-                                            else self.t("set_ytdlp_fail", err or "pip"))
+                frozen = getattr(sys, "frozen", False)
+                ytdlp_btn.configure(state="normal",
+                                    text=self.t("set_ytdlp_runtime" if frozen else "set_ytdlp_update"))
+                _set_ytdlp_ver_label(ver, jsrt, runtime_ver=ver if frozen else "")
+                if ok and ver:
+                    self.status_label.configure(text=self.t(
+                        "set_ytdlp_current" if up_to_date else "set_ytdlp_done", ver))
+                else:
+                    self.status_label.configure(text=self.t("set_ytdlp_fail", err or "pip"))
             except Exception:
                 pass
 
@@ -7869,9 +7910,42 @@ class LRed:
 
             def worker():
                 if getattr(sys, "frozen", False):
-                    # v1.3.24: portable-сборка — pip внутри exe нет, обновление
-                    # yt-dlp возможно только новой версией самого плеера
-                    self._ui(lambda: _update_ytdlp_done(False, "", "portable: обновите плеер целиком"))
+                    # v1.4.10: portable-сборка больше не заперта на новый релиз
+                    # плеера: качаем официальный standalone yt-dlp с релизов
+                    # yt-dlp (sha256 из GitHub API), воркер подхватит его сам.
+                    try:
+                        import ytdlp_runtime as rt
+                        rel = rt.latest_release()
+                        if not rel or not rel.get("version"):
+                            self._ui(lambda: _update_ytdlp_done(False, "", "сеть недоступна"))
+                            return
+                        cur = rt.installed_version()
+                        if rt.version_tuple(cur) >= rt.version_tuple(rel["version"]):
+                            self._ui(lambda: _update_ytdlp_done(True, rel["version"], up_to_date=True))
+                            return
+                        last = {"t": 0.0}
+
+                        def _prog(done, total):
+                            now = time.time()
+                            if now - last["t"] < 0.5 and done and total and done < total:
+                                return
+                            last["t"] = now
+                            if total:
+                                self._ui_set_status(
+                                    f"yt-dlp runtime: {done / 1e6:.1f}/{total / 1e6:.1f} MB")
+                            else:
+                                self._ui_set_status(f"yt-dlp runtime: {done / 1e6:.1f} MB")
+
+                        info = rt.download(progress_cb=_prog)
+                        self._ui_set_status(self.t("set_ytdlp_done", info.get("version", "")))
+                        ver = ""
+                        try:
+                            ver = self.yt_api.probe_version()
+                        except Exception:
+                            ver = info.get("version", "")
+                        self._ui(lambda: _update_ytdlp_done(True, ver or info.get("version", "")))
+                    except Exception as e:
+                        self._ui(lambda e=str(e): _update_ytdlp_done(False, "", e[:80]))
                     return
                 err = ""
                 try:
@@ -7896,9 +7970,9 @@ class LRed:
 
         ytdlp_btn.configure(command=_update_ytdlp_click)
         if getattr(sys, "frozen", False):
-            # v1.3.24: в переносимой сборке pip-обновление yt-dlp невозможно —
-            # скрываем кнопку, версия встроенного yt-dlp остаётся видна в ⚙.
-            ytdlp_btn.pack_forget()
+            # v1.4.10: кнопка в portable БОЛЬШЕ не прячется — она качает свежий
+            # yt-dlp (runtime-бинарник с GitHub, sha256) прямо из окна настроек
+            ytdlp_btn.configure(text=self.t("set_ytdlp_runtime"))
 
         def _probe_ytdlp_async():
             def _probe():
@@ -7907,7 +7981,13 @@ class LRed:
                     jsrt = self.yt_api.probe_js_runtime()
                 except Exception:
                     ver, jsrt = "", ""
-                self._ui(lambda: _set_ytdlp_ver_label(ver or "", jsrt or ""))
+                rtver = ""
+                try:
+                    import ytdlp_runtime as rt
+                    rtver = rt.installed_version()
+                except Exception:
+                    rtver = ""
+                self._ui(lambda: _set_ytdlp_ver_label(ver or "", jsrt or "", rtver or ""))
             threading.Thread(target=_probe, daemon=True).start()
 
         _probe_ytdlp_async()
@@ -8180,7 +8260,15 @@ class LRed:
             self.config["youtube"] = {
                 "allow_explicit": self.yt18_enabled,
                 "cookies": self.yt_cookies,
+                "auto_update": bool(var_yt_autoheal.get()),
             }
+            # v1.4.10: галка самоисцеления применяется сразу к следующей поломке
+            self.yt_auto_update = bool(var_yt_autoheal.get())
+            try:
+                import youtube_api as _yta
+                _yta.AUTO_HEAL = self.yt_auto_update
+            except Exception:
+                pass
             self.icon_mode = "emoji" if var_icons.get() else "plain"
             self.config.setdefault("ui", {})["icon_mode"] = self.icon_mode
             # Вид интерфейса (v1.3.32): применяем выбранный и пишем в конфиг

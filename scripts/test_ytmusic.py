@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Стенд v1.4.8 — YouTube Music как основной поиск + JS-рантайм yt-dlp.
+"""Стенд v1.4.8/1.4.9 — YouTube Music как основной поиск + JS-рантайм yt-dlp.
 
 Офлайн-часть (без сети, batch1/ci.yml):
   A. Парсер InnerTube-выдачи на РЕАЛЬНОМ фиксёре (scripts/fixtures/
      ytm_search_fixture.json — живой ответ music.youtube.com на
      «radiohead creep», 32 элемента): треки/фильтры не-видео/артист с
      каналом/длительность/обложка/source-backend.
+  A15+. Ре-рейтинг v1.4.9: полки из выдачи исчезли, плоский список —
+     Song-строки каталога наверх, видео-каверы ниже, не-музыка в хвост.
   B. Цепочка поиска: YTM -> воркер yt-dlp -> in-process, без лишних
      запусков воркера; requests-падение не роняет поиск.
   C. Бот-стена: все клиенты «not a bot» -> last_fail_kind == "bot_wall";
@@ -104,6 +106,30 @@ for junk in ({}, {"flexColumns": None}, {"playlistItemData": {"videoId": "UC123"
         ok = False
         last_err = repr(e)
 check("A14. битые items не роняют парсер (без исключений)", ok, locals().get("last_err", ""))
+
+# --- v1.4.9: ре-рейтинг — Song наверх (полки из выдачи исчезли) ---
+seen_ids = set()
+pairs = []
+for it in items:
+    t = ya._ytm_item_to_track(it)
+    if t and t["id"] not in seen_ids:
+        seen_ids.add(t["id"])
+        pairs.append((ya._ytm_rank(it), t))
+pairs.sort(key=lambda x: x[0])
+order = [t for _, t in pairs]
+ranks = [r for r, _ in pairs]
+n_song = sum(1 for r in ranks if r == 0)
+check("A15. в фиксёре есть >= 2 Song-строки каталога", n_song >= 2, str(n_song))
+check("A16. ре-рейтинг: Song-строки (rank 0) идут раньше Video (rank 1+) в порядке документа",
+      ranks[:n_song] == [0] * n_song and all(r >= 1 for r in ranks[n_song:]))
+check("A17. Song-строки без длительности (новая структура YTM)",
+      all(order[i]["duration"] == 0 for i in range(n_song)),
+      str([order[i]["duration"] for i in range(n_song)]))
+_conan = next((i for i, t in enumerate(order) if t["id"] == "J_sH-GrUeUw"), None)
+check("A18. видео-карточка «Conan O'Brien live» (бывший №1) ушла ниже песен",
+      _conan is None or _conan >= n_song, f"pos={_conan}, songs={n_song}")
+check("A19. у Song-строк есть канал артиста",
+      all(order[i]["artist_id"].startswith("UC") for i in range(n_song)))
 
 # ============================================================
 print("--- B. Цепочка поиска: YTM -> воркер -> in-process ---")
@@ -285,7 +311,7 @@ check("E4. set_js_ok/set_js_missing в RU и EN (+ использование в
       main_src.count('"set_js_ok":') == 2 and main_src.count('"set_js_missing":') == 2
       and 'set_js_ok", js_runtime' in main_src,
       str(main_src.count('"set_js_ok":')))
-check("E5. VERSION == 1.4.8", 'VERSION = "1.4.8"' in main_src)
+check("E5. VERSION == 1.4.9", 'VERSION = "1.4.9"' in main_src)
 
 req_src = open(os.path.join(BASE, "requirements.txt"), encoding="utf-8").read()
 check("E6. requirements содержит yt-dlp-ejs==0.9.0", "yt-dlp-ejs==0.9.0" in req_src)

@@ -29,6 +29,14 @@ v1.4.8:
 - Если скачивание упало на бот-стене («Sign in to confirm you're not a bot»)
   всеми клиентами — last_fail_kind = "bot_wall": UI честно предлагает
   включить cookies в ⚙ вместо безликого «не удалось скачать».
+
+v1.4.9:
+- Релевантность YTM: из выдачи исчезли полки (Songs/Videos) — ответ стал
+  плоским списком, где видео-каверы с миллионными просмотрами (шоу,
+  лайвы) идут ВЫШЕ настоящих песен. Ранг строки по её типу (Song/Video/
+  прочее — метка живёт во вторичной колонке): песни наверх, видео ниже,
+  не-музыка в хвост; порядок документа внутри ранга сохраняется. Поиск
+  снова музыкальный — это и есть «ютуб мьюзик» (запрос пользователя).
 """
 import os
 import sys
@@ -203,7 +211,7 @@ def worker_env():
 MIN_YTDLP_VERSION = (2026, 12, 12)
 
 # ============================================================
-# ПОИСК ЧЕРЕЗ YOUTUBE MUSIC (v1.4.8) — основной бэкенд поиска
+# ПОИСК ЧЕРЕЗ YOUTUBE MUSIC (v1.4.8; ре-рейтинг v1.4.9) — основной бэкенд поиска
 # ============================================================
 # Прямой InnerTube-запрос к music.youtube.com — тот же эндпоинт, на который
 # смотрит страница поиска YT Music (клиент WEB_REMIX). Обычный requests без
@@ -224,6 +232,36 @@ _YTM_DUR = _re.compile(r"^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$")
 # не-видео id в выдаче YTM: каналы (UC...), плейлисты (PL/VL/OL/RD),
 # альбомы (MPRE...), авто-радио — всё это не треки плеера
 _YTM_NOT_VIDEO = ("UC", "PL", "VL", "RD", "MPRE", "OL", "OE")
+
+# v1.4.9: тип строки выдачи — первый run вторичной колонки. Полки (Songs/
+# Videos) из ответа InnerTube исчезли: выдача — плоский список, где у видео
+# метка «Video • канал • N views», у песни — «Song • артист». Элементы
+# карточки top-result метки не несут вовсе. Ранг возвращает выдаче
+# музыкальную релевантность: песни наверх, видео ниже, не-музыка в хвост.
+_YTM_MARKERS = ("Song", "Video", "Single", "Album", "Playlist", "Artist",
+                "Episode", "Profile", "Chart", "Podcast")
+
+
+def _ytm_rank(it):
+    """Ранг релевантности строки выдачи YTM (v1.4.9).
+    0 = Song (настоящая песня каталога), 1 = Video или элемент карточки
+    top-result без метки, 2 = не-музыка (Episode/Profile/...)."""
+    flex = it.get("flexColumns") or []
+    if len(flex) > 1:
+        rend = (flex[1].get("musicResponsiveListItemFlexColumnRenderer") or {})
+        runs = (rend.get("text") or {}).get("runs") or []
+        marker = ""
+        for r in runs:
+            txt = (r.get("text") or "").strip()
+            if txt:
+                marker = txt
+                break
+        if marker == "Song":
+            return 0
+        if marker in _YTM_MARKERS:
+            return 1 if marker == "Video" else 2
+    # без метки — элемент карточки top-result: это видео
+    return 1
 
 
 def _find_dicts(obj, key, out=None):
@@ -383,15 +421,18 @@ def _ytmusic_search(query, limit=15, timeout=15):
     except Exception as e:
         log_error(f"YTM: поиск недоступен: {str(e)[:120]}")
         return []
-    out, seen = [], set()
+    pairs, seen = [], set()
     for it in _find_dicts(data, "musicResponsiveListItemRenderer"):
         t = _ytm_item_to_track(it)
         if t and t["id"] not in seen:
             seen.add(t["id"])
-            out.append(t)
-            if len(out) >= limit:
-                break
-    return out
+            pairs.append((_ytm_rank(it), t))
+    # v1.4.9: собираем ВСЕ треки (обрезка по limit только после сортировки —
+    # раньше Song-строки отрезались хвостом, наверху оставались каверы),
+    # затем Song наверх; стабильная сортировка хранит порядок документа
+    # внутри ранга (порядок YTM = порядок релевантности)
+    pairs.sort(key=lambda x: x[0])
+    return [t for _, t in pairs[:limit]]
 
 
 def _version_tuple(v):

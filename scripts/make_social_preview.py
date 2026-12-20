@@ -93,10 +93,11 @@ def main():
               font=f_sub, fill=GREY)
 
     f_chip = font(F_REG, 25)
+    # v1.4.8: YouTube Music — основной источник, первый чип; Deezer/iTunes —
+    # превью-источники внизу списка (как в README), в чипах источников их нет
     sources = [
-        ("YouTube", CYAN), ("SoundCloud", MAGENTA), ("Bandcamp", CYAN),
-        ("Deezer", MAGENTA), ("iTunes", CYAN), ("Audius", MAGENTA),
-        ("HearThis", CYAN), ("ccMixter", MAGENTA),
+        ("YouTube Music", CYAN), ("SoundCloud", MAGENTA), ("Bandcamp", CYAN),
+        ("Audius", MAGENTA), ("HearThis", CYAN), ("ccMixter", MAGENTA),
     ]
     draw_chips(draw, sources, 320, F_REG, 25)
 

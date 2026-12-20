@@ -4,6 +4,7 @@
 import os
 import sys
 import json
+import re
 import shutil
 import logging
 import hashlib
@@ -279,3 +280,44 @@ def download_image_urllib(url, save_path, timeout=10):
     except Exception as e:
         log_error(f"Ошибка загрузки изображения {url}", e)
         return False
+
+
+# ============================================================
+# Имена YouTube-каналов vs имя артиста (профиль артиста v1.4.7)
+# ============================================================
+
+
+def normalize_channel_name(name):
+    """Нормализация имени YouTube-канала для сверки с именем артиста
+    (профиль артиста v1.4.7). «Radiohead - Topic» / «RadioheadVEVO» /
+    «Radiohead Official Artist» -> «radiohead»; пунктуация в пробел.
+    Пустое/None -> "". Ничего не бросает."""
+    s = str(name or "").lower().strip()
+    if not s:
+        return ""
+    s = re.sub(r"[-\u2013\u2014]\s*topic\s*$", "", s)
+    s = re.sub(r"(official\s+)?artist\s+channel\s*$", "", s)
+    s = re.sub(r"(official\s*)?vevo\s*$", "", s)
+    s = re.sub(r"\bofficial\b", " ", s)
+    s = re.sub(r"[^\w\s]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def channel_name_score(ch_name, artist):
+    """Сходство имени канала с именем артиста: 3 = точное совпадение
+    (после нормализации, включая склейку «ImagineDragons»/«Imagine Dragons»),
+    2 = вхождение одного в другое (>= 4 символов — отсекает «X» против
+    «XXX Remix»), 0 = не совпало. Пустые имена -> 0."""
+    n = normalize_channel_name(ch_name)
+    a = normalize_channel_name(artist)
+    if not n or not a:
+        return 0
+    if n == a:
+        return 3
+    ns, as_ = n.replace(" ", ""), a.replace(" ", "")
+    if ns == as_:
+        return 3
+    if len(ns) >= 4 and len(as_) >= 4 and (ns in as_ or as_ in ns):
+        return 2
+    return 0

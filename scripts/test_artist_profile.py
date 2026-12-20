@@ -26,7 +26,7 @@ sys.path.insert(0, PROJ)
 os.chdir(PROJ)
 os.environ["SDL_AUDIODRIVER"] = "dummy"
 
-from artist_profile import (ArtistProfiles, SUPPORTED_SOURCES,
+from artist_profile import (ArtistProfiles, SUPPORTED_SOURCES, FALLBACK_CHAIN,
                             REASON_UNSUPPORTED, REASON_NO_ID, REASON_ERROR)
 import soundcloud_api as SC
 import audius_api as AU
@@ -120,8 +120,8 @@ check("A: bandcamp -> REASON_UNSUPPORTED", reason == REASON_UNSUPPORTED and trac
 tracks, reason = ap.get_tracks({"source": "youtube"})
 check("A: без artist_id -> REASON_NO_ID", reason == REASON_NO_ID and tracks == [], f"{reason}")
 ap_err, _ = make_dispatcher()
-ap_err._fetch_youtube = lambda i, l: (_ for _ in ()).throw(RuntimeError("boom"))
-tracks, reason = ap_err.get_tracks({"source": "youtube", "artist_id": "UC"})
+ap_err._fetch_youtube = lambda i, a, l: (_ for _ in ()).throw(RuntimeError("boom"))
+tracks, reason = ap_err.get_tracks({"source": "youtube", "artist_id": "UC", "artist": "X"})
 check("A: сетевой сбой -> REASON_ERROR (не краш)", reason == REASON_ERROR and tracks == [],
       f"{reason}")
 
@@ -131,6 +131,332 @@ ap_trash = ArtistProfiles(yt_api=type("Y", (), {"get_channel_tracks":
 tracks, reason = ap_trash.get_tracks({"source": "youtube", "artist_id": "UC"})
 check("A: записи без id/названия отброшены", len(tracks) == 1 and reason is None,
       f"{len(tracks)} {reason}")
+
+# ============================================================
+# Часть A1.2: агрегация каналов артиста на YouTube (v1.4.7)
+# ============================================================
+print("--- Часть A: агрегация каналов (v1.4.7) ---")
+from utils import normalize_channel_name, channel_name_score
+
+check("A/имя: 'Radiohead - Topic'", normalize_channel_name("Radiohead - Topic") == "radiohead")
+check("A/имя: 'RadioheadVEVO'", normalize_channel_name("RadioheadVEVO") == "radiohead")
+check("A/имя: 'Nirvana Official Artist Channel'",
+      normalize_channel_name("Nirvana Official Artist Channel") == "nirvana")
+check("A/имя: 'Bi-2' -> 'bi 2'", normalize_channel_name("Bi-2") == "bi 2")
+check("A/имя: None -> ''", normalize_channel_name(None) == "")
+check("A/оценка: склейка 'ImagineDragons'/'Imagine Dragons'",
+      channel_name_score("ImagineDragons", "Imagine Dragons") == 3)
+check("A/оценка: 'Radiohead - Topic'/'Radiohead' = 3",
+      channel_name_score("Radiohead - Topic", "Radiohead") == 3)
+check("A/оценка: 'Nirvana Tribute'/'Nirvana' = 2",
+      channel_name_score("Nirvana Tribute", "Nirvana") == 2)
+check("A/оценка: '7clouds'/'Radiohead' = 0", channel_name_score("7clouds", "Radiohead") == 0)
+check("A/оценка: пустое имя = 0", channel_name_score("", "x") == 0)
+check("A/оценка: короткие (<4) не вхождение",
+      channel_name_score("X - Topic", "XX") == 0)
+
+# кандидаты имени артиста: канал трека часто НЕ артист
+check("A/канд: LyricsZone + 'Radiohead - Creep' -> Radiohead первый",
+      ArtistProfiles._artist_guesses("LyricsZone", "Radiohead - Creep")
+      == ["Radiohead", "LyricsZone"],
+      str(ArtistProfiles._artist_guesses("LyricsZone", "Radiohead - Creep")))
+check("A/канд: канал сам артист -> один кандидат",
+      ArtistProfiles._artist_guesses("Radiohead", "Radiohead - Creep") == ["Radiohead"],
+      str(ArtistProfiles._artist_guesses("Radiohead", "Radiohead - Creep")))
+check("A/канд: 7clouds + 'Imagine Dragons - Believer'",
+      ArtistProfiles._artist_guesses("7clouds", "Imagine Dragons - Believer")
+      == ["Imagine Dragons", "7clouds"],
+      str(ArtistProfiles._artist_guesses("7clouds", "Imagine Dragons - Believer")))
+check("A/канд: без разделителя -> только канал",
+      ArtistProfiles._artist_guesses("Bi-2", "Полковник") == ["Bi-2"],
+      str(ArtistProfiles._artist_guesses("Bi-2", "Полковник")))
+check("A/канд: en-dash тоже разделитель",
+      ArtistProfiles._artist_guesses("TV", "Radiohead \u2013 Creep")[0] == "Radiohead",
+      str(ArtistProfiles._artist_guesses("TV", "Radiohead \u2013 Creep")))
+check("A/канд: пустые -> []", ArtistProfiles._artist_guesses("", "") == [])
+
+
+class FakeYTAgg:
+    """YT-API с записью вызовов: поиск каналов по имени + видео каналов."""
+    def __init__(self, matched=None, per_channel=None, fail_find=False,
+                 fail_channel=None):
+        self.matched = matched or []
+        self.per_channel = per_channel or {}
+        self.fail_find = fail_find
+        self.fail_channel = set(fail_channel or ())
+        self.find_calls, self.chan_calls = [], []
+
+    def find_artist_channels(self, artist, limit=25):
+        self.find_calls.append((artist, limit))
+        if self.fail_find:
+            raise RuntimeError("search down")
+        return list(self.matched)
+
+    def get_channel_tracks(self, channel_id, limit=50):
+        self.chan_calls.append((channel_id, limit))
+        if channel_id in self.fail_channel:
+            raise RuntimeError("channel down")
+        return [dict(t) for t in self.per_channel.get(channel_id, [])]
+
+
+T1 = trk(1, "youtube", artist="Radiohead", artist_id="UCrad")
+T2 = trk(2, "youtube", artist="Radiohead", artist_id="UCtopic")
+
+# сквозной сценарий: канал-загрузчик чужой, настоящие каналы нашлись по голове названия
+ap_yt9 = ArtistProfiles(yt_api=FakeYTAgg(
+    matched=[{"id": "UCrad", "name": "Radiohead", "score": 3}],
+    per_channel={"UCrad": [dict(T1, id="v1", artist="LyricsZone")]}))
+
+
+def _find_log(self, artist, limit=25):
+    self.find_calls.append((artist, limit))
+    if artist == "Radiohead":
+        return list(self.matched)
+    return []  # "LyricsZone" не нашёлся как "артист с каналами"
+
+ap_yt9.yt_api.find_artist_channels = _find_log.__get__(ap_yt9.yt_api)
+tracks, reason = ap_yt9.get_tracks(
+    {"source": "youtube", "artist_id": "UClyrics", "artist": "LyricsZone",
+     "title": "Radiohead - Creep"}, limit=50)
+check("A/канд: сперва голова названия, потом канал трека",
+      [(a, l) for a, l in ap_yt9.yt_api.find_calls] == [("Radiohead", 25)],
+      str(ap_yt9.yt_api.find_calls))
+check("A/канд: профиль с каналов Radiohead", reason is None and [t["id"] for t in tracks] == ["v1"],
+      f"{reason} {tracks}")
+check("A/канд: artist переписан в Radiohead (не LyricsZone)",
+      tracks and tracks[0]["artist"] == "Radiohead", str(tracks[:1]))
+
+ap_yt = ArtistProfiles(yt_api=FakeYTAgg(
+    matched=[{"id": "UCrad", "name": "Radiohead", "score": 3},
+             {"id": "UCtopic", "name": "Radiohead - Topic", "score": 3}],
+    per_channel={
+        "UCrad": [dict(T1, id="v1", artist="YouTube"),
+                  dict(T1, id="v2", artist="YouTube")],
+        "UCtopic": [dict(T1, id="v2", artist=""),
+                    dict(T1, id="v3", artist="Someone Else")],
+    }))
+tracks, reason = ap_yt.get_tracks(
+    {"source": "youtube", "artist_id": "UClyrics", "artist": "Radiohead"}, limit=50)
+check("A/агр: канал-загрузчик (Lyrics) НЕ опрошен",
+      all(c[0] != "UClyrics" for c in ap_yt.yt_api.chan_calls),
+      str(ap_yt.yt_api.chan_calls))
+check("A/агр: оба канала артиста взяты",
+      [c[0] for c in ap_yt.yt_api.chan_calls] == ["UCrad", "UCtopic"],
+      str(ap_yt.yt_api.chan_calls))
+check("A/агр: дедуп видео между каналами",
+      [t["id"] for t in tracks] == ["v1", "v2", "v3"], str([t["id"] for t in tracks]))
+check("A/агр: artist переписан в имя артиста",
+      tracks and all(t.get("artist") == "Radiohead" for t in tracks), str(tracks[:1]))
+check("A/агр: reason None", reason is None, str(reason))
+
+# скупой первый канал -> досбор второго; богатый первый -> второй не нужен
+ap_yt2 = ArtistProfiles(yt_api=FakeYTAgg(
+    matched=[{"id": "UCrad", "name": "Radiohead", "score": 3},
+             {"id": "UCtopic", "name": "Radiohead - Topic", "score": 3}],
+    per_channel={"UCrad": [dict(T1, id=f"v{i}") for i in range(16)],
+                 "UCtopic": [dict(T1, id="zz1")]}))
+tracks, _ = ap_yt2.get_tracks(
+    {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=50)
+check("A/агр: богатый первый канал — второй не запрошен",
+      [c[0] for c in ap_yt2.yt_api.chan_calls] == ["UCrad"], str(ap_yt2.yt_api.chan_calls))
+ap_yt3 = ArtistProfiles(yt_api=FakeYTAgg(
+    matched=[{"id": "UCrad", "name": "Radiohead", "score": 3},
+             {"id": "UCtopic", "name": "Radiohead - Topic", "score": 3}],
+    per_channel={"UCrad": [dict(T1, id="v1")],
+                 "UCtopic": [dict(T1, id="v9")]}))
+tracks, _ = ap_yt3.get_tracks(
+    {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=50)
+check("A/агр: скупой первый канал — досбор второго",
+      [c[0] for c in ap_yt3.yt_api.chan_calls] == ["UCrad", "UCtopic"],
+      str(ap_yt3.yt_api.chan_calls))
+check("A/агр: после досбора оба трека", [t["id"] for t in tracks] == ["v1", "v9"],
+      str([t["id"] for t in tracks]))
+
+# лимит соблюдается при обильной выдаче
+ap_yt4 = ArtistProfiles(yt_api=FakeYTAgg(
+    matched=[{"id": "UCrad", "name": "Radiohead", "score": 3}],
+    per_channel={"UCrad": [dict(T1, id=f"v{i}") for i in range(30)]}))
+tracks, _ = ap_yt4.get_tracks(
+    {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=7)
+check("A/агр: лимит обрезает выдачу", len(tracks) == 7, str(len(tracks)))
+
+# имя не нашлось -> старое поведение: канал трека, artist НЕ переписывается
+ap_yt5 = ArtistProfiles(yt_api=FakeYTAgg(matched=[],
+    per_channel={"UClyrics": [dict(T1, id="v1", artist="Curator")]}))
+tracks, reason = ap_yt5.get_tracks(
+    {"source": "youtube", "artist_id": "UClyrics", "artist": "Radiohead"}, limit=50)
+check("A/агр: имя не нашлось -> канал трека",
+      reason is None and [c[0] for c in ap_yt5.yt_api.chan_calls] == ["UClyrics"],
+      f"{reason} {ap_yt5.yt_api.chan_calls}")
+check("A/агр: при канале трека artist НЕ переписывается",
+      tracks and tracks[0].get("artist") == "Curator",
+      str(tracks[:1]))
+
+# сбой поиска каналов -> канал трека, не краш
+ap_yt6 = ArtistProfiles(yt_api=FakeYTAgg(fail_find=True,
+    per_channel={"UClyrics": [dict(T1, id="v1")]}))
+tracks, reason = ap_yt6.get_tracks(
+    {"source": "youtube", "artist_id": "UClyrics", "artist": "Radiohead"}, limit=50)
+check("A/агр: сбой поиска каналов не крашит", reason is None and len(tracks) == 1,
+      f"{reason} {len(tracks)}")
+
+# сбой одного канала -> треки другого, не краш
+ap_yt7 = ArtistProfiles(yt_api=FakeYTAgg(
+    matched=[{"id": "UCrad", "name": "Radiohead", "score": 3},
+             {"id": "UCtopic", "name": "Radiohead - Topic", "score": 3}],
+    per_channel={"UCtopic": [dict(T1, id="v9")]},
+    fail_channel={"UCrad"}))
+tracks, reason = ap_yt7.get_tracks(
+    {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=50)
+check("A/агр: сбой канала — треки другого", reason is None and [t["id"] for t in tracks] == ["v9"],
+      f"{reason} {tracks}")
+
+# score<3 используется только без точных
+ap_yt8 = ArtistProfiles(yt_api=FakeYTAgg(
+    matched=[{"id": "UCrad", "name": "Radiohead", "score": 3},
+             {"id": "UCtrib", "name": "Radiohead Tribute", "score": 2}],
+    per_channel={"UCrad": [dict(T1, id="v1")], "UCtrib": [dict(T1, id="w1")]}))
+tracks, _ = ap_yt8.get_tracks(
+    {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=50)
+check("A/агр: вхождение (2) не подмешивается при наличии точного",
+      [c[0] for c in ap_yt8.yt_api.chan_calls] == ["UCrad"],
+      str(ap_yt8.yt_api.chan_calls))
+check("A/агр: треки только с точного канала", [t["id"] for t in tracks] == ["v1"],
+      str([t["id"] for t in tracks]))
+
+# ============================================================
+# Часть A1.3: find_artist_channels (мок воркера) + cmd_channel (фейк yt_dlp)
+# ============================================================
+print("--- Часть A: find_artist_channels / cmd_channel ---")
+try:
+    from youtube_api import YouTubeAPI, SEARCH_TIMEOUT_S
+    yt_fake = YouTubeAPI.__new__(YouTubeAPI)
+    search_payload = {"status": "ok", "backend": "web", "ytdlp_version": "",
+                      "tracks": [
+                          {"id": "aa", "title": "Radiohead - Creep", "artist": "Radiohead",
+                           "artist_id": "UCrad", "source": "youtube"},
+                          {"id": "bb", "title": "Radiohead - Creep (topic)", "artist": "Radiohead - Topic",
+                           "artist_id": "UCtopic", "source": "youtube"},
+                          {"id": "cc", "title": "Radiohead tribute live", "artist": "Radiohead Tribute",
+                           "artist_id": "UCtrib", "source": "youtube"},
+                          {"id": "dd", "title": "other song", "artist": "7clouds",
+                           "artist_id": "UC7c", "source": "youtube"},
+                      ]}
+    calls = []
+    def _fake_worker(params, **kw):
+        calls.append(params.get("query"))
+        return dict(search_payload), False
+    yt_fake._run_worker = _fake_worker
+    cands = yt_fake.find_artist_channels("Radiohead", limit=25)
+    check("A/fac: точные раньше вхождения",
+          [c["name"] for c in cands][:2] == ["Radiohead", "Radiohead - Topic"],
+          str([c["name"] for c in cands]))
+    check("A/fac: несогласованные каналы отброшены",
+          all("7clouds" != c["name"] for c in cands), str(cands))
+    check("A/fac: второй запрос не делается при точном",
+          calls == ["Radiohead"], str(calls))
+    calls.clear()
+    payload_no_match = {"status": "ok", "backend": "web", "ytdlp_version": "",
+                        "tracks": [{"id": "ee", "title": "qq", "artist": "7clouds",
+                                    "artist_id": "UC7c", "source": "youtube"}]}
+    def _fake_worker2(params, **kw):
+        calls.append(params.get("query"))
+        return dict(payload_no_match), False
+    yt_fake._run_worker = _fake_worker2
+    cands = yt_fake.find_artist_channels("Radiohead", limit=25)
+    check("A/fac: без совпадений -> второй запрос '- Topic'",
+          calls == ["Radiohead", "Radiohead - Topic"], str(calls))
+    check("A/fac: пустой ответ -> []", cands == [], str(cands))
+    check("A/fac: пустое имя -> []", yt_fake.find_artist_channels(" ") == [])
+except Exception as e:
+    skip("A/fac: find_artist_channels", str(e)[:80])
+
+try:
+    import types
+    import yt_worker as YW
+    fake_info = {"title": "Luis Fernando Flores - Videos", "channel_id": "UCreal",
+                 "entries": [
+                     {"id": "v1", "title": "Song A", "duration": 10, "thumbnails": []},
+                     {"id": "v2", "title": "Song B", "duration": 11,
+                      "thumbnails": [{"url": "u", "width": 1}]},
+                     None,
+                 ]}
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def extract_info(self, url, download=False):
+            return fake_info
+    saved_mod = sys.modules.get("yt_dlp")
+    sys.modules["yt_dlp"] = types.SimpleNamespace(YoutubeDL=FakeYDL)
+    try:
+        res = YW.cmd_channel({"channel_id": "UCany", "limit": 10})
+    finally:
+        if saved_mod is None:
+            sys.modules.pop("yt_dlp", None)
+        else:
+            sys.modules["yt_dlp"] = saved_mod
+    check("A/чан: status ok", res.get("status") == "ok", str(res.get("status")))
+    check("A/чан: artist из заголовка канала",
+          all(t["artist"] == "Luis Fernando Flores" for t in res["tracks"]),
+          str([t["artist"] for t in res["tracks"]]))
+    check("A/чан: artist_id дополнен",
+          all(t["artist_id"] == "UCreal" for t in res["tracks"]),
+          str([t["artist_id"] for t in res["tracks"]]))
+    check("A/чан: мусорный entry отброшен", len(res["tracks"]) == 2, str(len(res["tracks"])))
+    check("A/чан: суффиксы '- Home' тоже срезаются",
+          YW._channel_display_name("Канал - Home") == "Канал"
+          and YW._channel_display_name("Без суффикса") == "Без суффикса")
+except Exception as e:
+    skip("A/чан: cmd_channel с фейк yt_dlp", str(e)[:80])
+
+# ============================================================
+# Часть A1.4: youtube в фолбэк-цепочке (v1.4.7)
+# ============================================================
+print("--- Часть A: фолбэк с youtube ---")
+check("A/цеп: youtube в FALLBACK_CHAIN",
+      FALLBACK_CHAIN == ("audius", "hearthis", "ccmixter", "youtube", "itunes"),
+      str(FALLBACK_CHAIN))
+
+class FakeSearchAPI:
+    def __init__(self, result=None, source="x"):
+        self.result = result or []
+        self.source = source
+        self.calls = []
+    def search(self, q, limit=25):
+        self.calls.append((q, limit))
+        out = []
+        for t in self.result:
+            d = dict(t)
+            d.setdefault("source", self.source)
+            out.append(d)
+        return out
+
+fb = ArtistProfiles(
+    au_api=FakeSearchAPI([], "audius"),
+    hh_api=FakeSearchAPI([], "hearthis"),
+    cc_api=FakeSearchAPI([], "ccmixter"),
+    yt_api=FakeSearchAPI([
+        {"id": "y1", "title": "Bi-2 — Полковник", "artist": "Bi-2 Official",
+         "source": "youtube"},
+        {"id": "y2", "title": "Чужая песня другого артиста", "artist": "Someone",
+         "source": "youtube"},
+    ], "youtube"),
+    it_api=FakeSearchAPI([], "itunes"))
+tracks, reason = fb.get_tracks({"source": "youtube", "artist": "Bi-2"}, limit=10)
+check("A/фб: без artist_id -> фолбэк по имени",
+      reason is None and all(t.get("profile_fallback") for t in tracks),
+      f"{reason} {tracks}")
+check("A/фб: youtube-трек по названию принят (partial)",
+      any(t["id"] == "y1" for t in tracks), str([t.get("id") for t in tracks]))
+check("A/фб: чужое название отвергнуто",
+      all(t["id"] != "y2" for t in tracks), str(tracks))
+check("A/фб: все 5 источников опрошены",
+      fb.au_api.calls and fb.hh_api.calls and fb.cc_api.calls and fb.yt_api.calls
+      and fb.it_api.calls, "")
 
 # ============================================================
 # Часть A2: artist_id в выдаче поиска источников (моки HTTP/ответов)
@@ -255,6 +581,47 @@ try:
 except Exception as e:
     skip("live/YT: видео канала через воркер", str(e)[:80])
 
+try:
+    from youtube_api import YouTubeAPI as _YT2
+    ytl2 = _YT2()
+    res = ytl2.search("radiohead creep", limit=5)
+    if not res:
+        raise RuntimeError("поиск пуст")
+    seed = res[0]
+    ap_live = ArtistProfiles(yt_api=ytl2)
+    tracks, reason = ap_live.get_tracks(seed, limit=50)
+    artist_ok = tracks and all(t.get("artist") == seed.get("artist")
+                               for t in tracks[:5])
+    check("live/YT: агрегация каналов артиста",
+          reason is None and len(tracks) >= 5 and artist_ok,
+          f"n={len(tracks)} reason={reason} "
+          f"artist={tracks[0].get('artist') if tracks else '-'}")
+except Exception as e:
+    skip("live/YT: агрегация каналов артиста", str(e)[:80])
+
+try:
+    # сквозной кейс жалобы пользователя: трек с канала-НЕ-артиста
+    from youtube_api import YouTubeAPI as _YT3
+    ytl3 = _YT3()
+    res = ytl3.search("imagine dragons believer", limit=8)
+    if not res:
+        raise RuntimeError("поиск пуст")
+    seed = next((t for t in res
+                 if t.get("artist_id") and t.get("artist")
+                 and "dragons" not in str(t.get("artist", "")).lower()
+                 and "dragons" in str(t.get("title", "")).lower()), None)
+    if not seed:
+        raise RuntimeError("в выдаче нет трека с чужого канала")
+    ap_live2 = ArtistProfiles(yt_api=ytl3)
+    tracks, reason = ap_live2.get_tracks(seed, limit=50)
+    check("live/YT: чужой канал -> треки артиста",
+          reason is None and len(tracks) >= 5
+          and all("dragons" in str(t.get("artist", "")).lower() for t in tracks[:5]),
+          f"seed.artist={seed.get('artist')} n={len(tracks)} reason={reason} "
+          f"artists={sorted({str(t.get('artist')) for t in tracks[:5]})}")
+except Exception as e:
+    skip("live/YT: чужой канал -> треки артиста", str(e)[:80])
+
 # ============================================================
 # Часть B: окно профиля артиста в полном плеере (Xvfb)
 # ============================================================
@@ -317,7 +684,7 @@ if app is not None:
 
     # Настоящее воспроизведение в оффлайн-тесте не нужно: подменяем
     # воркер воспроизведения (сеть/ffmpeg/очередь fallback) на маркер.
-    def _fake_play_worker(idx, depth=0, seq=None):
+    def _fake_play_worker(idx, depth=0, seq=None, start_at=None):
         app.current_track_idx = idx
         app.player.is_playing = True
     app._play_track_worker = _fake_play_worker

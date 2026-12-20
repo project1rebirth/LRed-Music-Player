@@ -91,6 +91,7 @@ jobs:
             test_gapless.py \
             test_lastfm.py \
             test_features146.py \
+            test_artist_profile.py \
             test_radio_chapters.py \
             test_progress_markers.py \
             smoke_picker.py \

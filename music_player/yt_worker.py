@@ -201,6 +201,24 @@ def cmd_search(params, emit=None):
 # ============================================================
 # ПРОФИЛЬ АРТИСТА (v1.3.22): видео канала flat-извлечением
 # ============================================================
+# v1.4.7: flat-выдача страницы канала не несёт uploader/channel у каждого
+# видео — треки показывали artist="YouTube". Заголовок страницы канала
+# yt-dlp даёт в info["title"] с сабтекстом («Канал - Videos» и т.п.) —
+# срезаем его и подставляем имя канала в каждый трек.
+_CHANNEL_SUFFIXES = (" - videos", " - home", " - tracks", " - playlists",
+                     " - albums", " - singles", " - artist")
+
+
+def _channel_display_name(title):
+    """«Канал - Videos» -> «Канал»: имя канала из заголовка страницы."""
+    t = str(title or "").strip()
+    low = t.lower()
+    for suf in _CHANNEL_SUFFIXES:
+        if low.endswith(suf):
+            return t[: len(t) - len(suf)].strip()
+    return t
+
+
 def cmd_channel(params, emit=None):
     import yt_dlp
 
@@ -227,7 +245,18 @@ def cmd_channel(params, emit=None):
         info = ydl.extract_info(url, download=False)
 
     entries = list((info or {}).get("entries") or [])
-    tracks = [_entry_to_track(e) for e in entries if e]
+    ch_name = _channel_display_name((info or {}).get("title"))
+    ch_id = (info or {}).get("channel_id") or channel_id
+    tracks = []
+    for e in entries:
+        if not e:
+            continue
+        t = _entry_to_track(e)
+        if t.get("artist") in ("", "YouTube") and ch_name:
+            t["artist"] = ch_name
+        if not t.get("artist_id") and ch_id:
+            t["artist_id"] = ch_id
+        tracks.append(t)
     return {"status": "ok", "tracks": tracks,
             "ytdlp_version": _ytdlp_version()}
 

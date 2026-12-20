@@ -1,8 +1,12 @@
 """
-Профиль артиста (v1.3.22): список треков автора одним кликом.
+Профиль артиста (v1.3.22, агрегация v1.4.7): список треков автора одним кликом.
 
 Источники и механика (всё без ключей):
-  youtube    -> канал /channel/{id}/videos через yt-воркер (flat, дёшево)
+  youtube    -> профиль собирается из КАНАЛОВ АРТИСТА, найденных по имени
+                (основной, «- Topic», VEVO — у артиста их несколько), а не
+                из канала-загрузчика найденного видео (Lyrics-каналы,
+                ТВ-шоу — чужие видео). Если по имени каналы не нашлись —
+                старое поведение: канал трека (v1.3.22).
   soundcloud -> классический API /users/{id}/tracks (client_id плеера)
   audius     -> /v1/users/{id}/tracks (публичный)
   hearthis   -> /users/{id}/tracks (API совместим с SoundCloud v2)
@@ -22,7 +26,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
-from utils import log_error
+from utils import log_error, channel_name_score
 
 # Ключи причин отказа (i18n-ключи в main.py)
 REASON_UNSUPPORTED = "artist_unsupported"
@@ -35,7 +39,9 @@ SUPPORTED_SOURCES = ("youtube", "soundcloud", "audius", "hearthis", "deezer", "i
 # целиком (SoundCloud заблокирован в РФ с 2022, Deezer гео-блок, YouTube
 # бот-стена/замедление) или у трека нет artist_id (старое избранное).
 # Порядок: полные треки без ключей, 30-сек-превью в конце.
-FALLBACK_CHAIN = ("audius", "hearthis", "ccmixter", "itunes")
+# v1.4.7: youtube в цепочке — у старого избранного без artist_id профиль
+# спасает поиск по имени на самом YouTube (полные треки, без ключей).
+FALLBACK_CHAIN = ("audius", "hearthis", "ccmixter", "youtube", "itunes")
 
 
 class ArtistProfiles:
@@ -83,15 +89,20 @@ class ArtistProfiles:
         primary_ok = False
         if artist_id:
             try:
-                fetch = {
-                    "youtube": self._fetch_youtube,
-                    "soundcloud": self._fetch_soundcloud,
-                    "audius": self._fetch_audius,
-                    "hearthis": self._fetch_hearthis,
-                    "deezer": self._fetch_deezer,
-                    "itunes": self._fetch_itunes,
-                }[source]
-                raw = fetch(artist_id, limit)
+                # v1.4.7: youtube собирает профиль из каналов артиста по имени
+                # (artist нужен наряду с artist_id, название помогает найти
+                # настоящего артиста, когда канал трека — не артист)
+                raw = self._fetch_youtube(
+                    artist_id, artist, limit,
+                    str(track.get("title") or "")) \
+                    if source == "youtube" else \
+                    {
+                        "soundcloud": self._fetch_soundcloud,
+                        "audius": self._fetch_audius,
+                        "hearthis": self._fetch_hearthis,
+                        "deezer": self._fetch_deezer,
+                        "itunes": self._fetch_itunes,
+                    }[source](artist_id, limit)
             except Exception as e:
                 log_error(f"Профиль артиста [{source}]", e)
                 reason = REASON_ERROR
@@ -127,7 +138,13 @@ class ArtistProfiles:
         добавлял свои 15-60с: окно профиля висело пустым минутами. Теперь
         ожидание = самый медленный источник, а не сумма всех. Результат
         сливается в порядке цепочки; треки с ТОЧНЫМ совпадением имени идут
-        первыми (подстрочные «Nirvana Tribute» отодвигаются в хвост)."""
+        первыми (подстрочные «Nirvana Tribute» отодвигаются в хвост).
+
+        v1.4.7: youtube в цепочке (FALLBACK_CHAIN) — у старого избранного
+        без artist_id теперь спасает поиск по имени на самом YouTube.
+        У youtube-треков имя артиста часто живёт в НАЗВАНИИ видео, а не в
+        поле artist (там канал-загрузчик), поэтому для youtube принят и
+        подстрочный матч по названию (категория partial)."""
         if not artist:
             return []
         a_low = artist.strip().lower()
@@ -135,6 +152,7 @@ class ArtistProfiles:
             "audius": self.au_api,
             "hearthis": self.hh_api,
             "ccmixter": self.cc_api,
+            "youtube": self.yt_api,
             "itunes": self.it_api,
         }
         sources = [src for src in FALLBACK_CHAIN
@@ -155,7 +173,13 @@ class ArtistProfiles:
                 if k in seen:
                     continue
                 name = str(t.get("artist") or "").strip().lower()
-                if a_low != name and a_low not in name and name not in a_low:
+                if src == "youtube":
+                    # имя артиста у youtube-результатов ищем и в названии видео
+                    title_l = str(t.get("title") or "").strip().lower()
+                    if a_low not in title_l and a_low not in name \
+                            and name not in a_low:
+                        continue
+                elif a_low != name and a_low not in name and name not in a_low:
                     continue
                 seen.add(k)
                 (exact if a_low == name else partial).append(t)
@@ -172,10 +196,90 @@ class ArtistProfiles:
 
     # ---------- источники ----------
 
-    def _fetch_youtube(self, channel_id, limit):
+    @staticmethod
+    def _artist_guesses(artist, title):
+        """Кандидаты имени артиста для поиска каналов (v1.4.7).
+
+        Канал трека часто НЕ артист (Lyrics-каналы, ТВ-шоу, ремиксеры):
+        настоящее имя лежит в голове названия «Artist - Song». Если голова
+        названия не совпадает с каналом (score < 3) — она первый кандидат,
+        канал трека — второй. Если канал сам артист — он единственный."""
+        out = []
+        a = str(artist or "").strip()
+        t = str(title or "").strip()
+        head = ""
+        for sep in (" - ", " \u2013 ", " \u2014 "):
+            if sep in t:
+                head = t.split(sep, 1)[0].strip()
+                break
+        if head and channel_name_score(head, a) < 3:
+            out.append(head)
+        if a and a not in out:
+            out.append(a)
+        return out
+
+    def _fetch_youtube(self, channel_id, artist, limit, title=""):
+        """Треки артиста с YouTube (v1.4.7).
+
+        Профиль собирается из каналов АРТИСТА, найденных по имени:
+        find_artist_channels возвращает совпавшие каналы (основной,
+        «- Topic», VEVO — отсортированы: точное имя раньше вхождения).
+        Имя артиста берём из кандидатов _artist_guesses (голова названия
+        раньше канала трека: «Radiohead - Creep» от LyricsZone -> Radiohead).
+        Каналы с точным именем (score 3) — до двух; вхождение (score 2)
+        используется только если точных нет. Второй канал досбирается,
+        только если первый скуп (< max(10, limit/3) треков) — на низких
+        машинах лишний запрос к сети не делаем. Если по имени ничего не
+        нашлось — старое поведение (v1.3.22): канал трека-семени.
+        У треков найденных по имени каналов artist заменяется на имя
+        найденного артиста (в flat-выдаче канала он пуст/чужой)."""
         if not self.yt_api:
             return []
-        return self.yt_api.get_channel_tracks(channel_id, limit=limit)
+        channels, from_name, matched_artist = [], False, ""
+        for guess in self._artist_guesses(artist, title):
+            try:
+                matched = self.yt_api.find_artist_channels(guess, limit=25) or []
+            except Exception as e:
+                log_error("Профиль YT: поиск каналов артиста", e)
+                matched = []
+            if not matched:
+                continue
+            exact = [c for c in matched if c.get("score") == 3][:2]
+            partial = [c for c in matched if c.get("score", 0) < 3][:1]
+            chosen = exact or partial
+            channels = [str(c.get("id") or "").strip() for c in chosen
+                        if str(c.get("id") or "").strip()]
+            if channels:
+                from_name = True
+                matched_artist = guess
+                break
+        if not channels and channel_id:
+            channels = [str(channel_id).strip()]
+        tracks, seen = [], set()
+        for i, ch in enumerate(channels):
+            if len(tracks) >= limit:
+                break
+            try:
+                batch = self.yt_api.get_channel_tracks(ch, limit=limit) or []
+            except Exception as e:
+                log_error(f"Профиль YT: канал {ch}", e)
+                batch = []
+            for t in batch:
+                if not isinstance(t, dict) or not t.get("id") or not t.get("title"):
+                    continue
+                k = str(t.get("id"))
+                if k in seen:
+                    continue
+                seen.add(k)
+                if from_name and matched_artist:
+                    t["artist"] = matched_artist
+                if not t.get("artist_id"):
+                    t["artist_id"] = ch
+                tracks.append(t)
+            # второй (топик-)канал досбираем только при скупом первом
+            if i == 0 and len(tracks) >= max(10, limit // 3):
+                break
+        return tracks[:limit]
 
     def _fetch_soundcloud(self, user_id, limit):
         if not self.sc_api:

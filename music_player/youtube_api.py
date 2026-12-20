@@ -187,7 +187,8 @@ def worker_env():
 # Ниже этой версии yt-dlp поиск на YouTube может молча приходить ПУСТЫМ
 # (страница выдачи изменилась, старый экстрактор разбирает её в пустоту).
 # При обнаружении в логе появляется предупреждение, кнопка обновления — в ⚙.
-MIN_YTDLP_VERSION = (2025, 6, 1)
+# v1.4.7: floor поднят до актуальной на PyPI (в portable он обновляется релизом).
+MIN_YTDLP_VERSION = (2026, 12, 12)
 
 
 def _version_tuple(v):
@@ -442,6 +443,54 @@ class YouTubeAPI:
         tracks = result.get("tracks", [])
         log_info(f"YT: канал отдал {len(tracks)} видео")
         return tracks
+
+    def find_artist_channels(self, artist, limit=25):
+        """Каналы артиста по имени (v1.4.7, профиль артиста).
+
+        У артиста на YouTube обычно НЕСКОЛЬКО каналов: основной, «- Topic»
+        (авто-канал с полным каталогом треков), VEVO и т.д. — а профиль,
+        построенный на канале-загрузчике найденного видео, показывает треки
+        случайного загрузчика (Lyrics-каналы, ТВ-шоу), а не артиста.
+
+        Здесь flat-поиск по имени артиста собирает channel_id+имя из выдачи
+        (два запроса: «имя» и, если первый не нашёл совпадений, «имя - Topic»),
+        оставляет только каналы, чьё имя совпало с артистом
+        (utils.channel_name_score > 0), и сортирует: точное совпадение (3)
+        раньше вхождения (2). Возвращает список [{"id":..., "name":...}]
+        (<= 6, без дублей) | []. Ничего не бросает."""
+        from utils import channel_name_score
+        a = str(artist or "").strip()
+        if not a:
+            return []
+        cands = {}
+        for query in (a, f"{a} - Topic"):
+            if len(cands) >= 8:
+                break
+            params = {"cmd": "search", "query": query, "limit": limit}
+            result, _ = self._run_worker(params, timeout=SEARCH_TIMEOUT_S)
+            if result is None:
+                result = self._run_inprocess(params)
+            before = len(cands)
+            for t in (result or {}).get("tracks") or []:
+                cid = str(t.get("artist_id") or "").strip()
+                name = str(t.get("artist") or "").strip()
+                if cid.startswith("UC") and name and cid not in cands:
+                    cands[cid] = name
+            # второй запрос нужен, только если первый не нашёл ни одного
+            # канала с именем артиста
+            if any(channel_name_score(n, a) == 3 for n in cands.values()):
+                break
+            if len(cands) > before and \
+                    any(channel_name_score(n, a) > 0 for n in cands.values()):
+                break
+        matched = [(channel_name_score(n, a), cid, n)
+                   for cid, n in cands.items() if channel_name_score(n, a) > 0]
+        matched.sort(key=lambda x: -x[0])
+        out = [{"id": cid, "name": n, "score": sc} for sc, cid, n in matched[:6]]
+        if out:
+            log_info(f"YT: каналы артиста «{a}»: "
+                     + ", ".join(f"{c['name']} ({c['id'][:12]}…)" for c in out[:3]))
+        return out
 
     def get_playlist(self, url, limit=500):
         """Плейлист YouTube целиком (импорт плейлистов, v1.3.28): flat-извлечение

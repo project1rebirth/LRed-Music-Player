@@ -380,7 +380,7 @@ check("old-ytdlp: пустая версия безопасна", True)
 check("old-ytdlp: парсер '2025.05.09'", YT._version_tuple("2025.05.09") == (2025, 5, 9),
       str(YT._version_tuple("2025.05.09")))
 check("old-ytdlp: парсер мусора -> ()", YT._version_tuple("dev") == (), str(YT._version_tuple("dev")))
-check("old-ytdlp: порог MIN_YTDLP_VERSION корректен", YT.MIN_YTDLP_VERSION == (2025, 6, 1),
+check("old-ytdlp: порог MIN_YTDLP_VERSION корректен (v1.4.7)", YT.MIN_YTDLP_VERSION == (2026, 12, 12),
       str(YT.MIN_YTDLP_VERSION))
 
 sys.modules.pop("yt_dlp", None)  # убираем стаб, чтобы не влиял на другие тесты

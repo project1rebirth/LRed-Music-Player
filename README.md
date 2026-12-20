@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md)
 
-![Version](https://img.shields.io/badge/version-1.4.5-orange)
+![Version](https://img.shields.io/badge/version-1.4.7-orange)
 ![Python](https://img.shields.io/badge/python-3.8%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Tests](https://img.shields.io/badge/tests-800%2B%20checks-brightgreen)
@@ -76,7 +76,7 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 - **Track radio (v1.4.0)** — right-click any track → the queue instantly fills with similar tracks (SoundCloud/Audius related endpoints, YouTube's RD mix); with a top-up by artist search when related is thin.
 - **Clickable chapters from timestamps (v1.4.0)** — for hour-long YouTube mixes the progress bar gets chapter markers: click to jump, hover for the tooltip, the current chapter name sits next to the bar.
 - **Clean export (v1.4.0)** — right-click → Save to disk: MP3 with cover art and ID3 tags, or OGG with Vorbis tags; same-format copies are byte-exact (no re-encoding).
-- **Artist profile** — right-click "Artist profile" (or double-click the artist column) opens the author's tracks from 6 sources; double-click starts a track and queues the whole artist list.
+- **Artist profile (v1.4.7)** — right-click "Artist profile" (or double-click the artist column) opens the artist's REAL channels, not the uploader of the found video: the player finds the artist's own YouTube channels by name (main, auto-generated "- Topic", VEVO — lyrics/TV uploaders are skipped), merges their tracks with dedup, fixes the artist name on every row, and rescues old favorites without an artist id by a name search that now includes YouTube itself. Double-click starts a track and queues the whole artist list.
 - **Three interface shells (v1.3.32)** — three real layouts over the same live lists: **Default** (tabs on top, track card and controls at the bottom), **Spotify** (sidebar navigation, slim player bar with cover, progress and volume) and **Nuclear** (icon rail on the left, "now playing" banner on top, Queue panel on the right). The choice survives relaunch and combines with all 9 themes.
 - **Vector icons + bigger buttons (v1.4.2–v1.4.3)** — every icon is drawn with primitives (PIL) in the theme color: no more tofu boxes on systems without emoji fonts, and every icon matches its button; the transport is 39 px, Play 52 px.
 - **Low-end first (v1.4.3)** — ~84 MB full UI launch vs ~113 MB earlier (−26%): yt-dlp lives in a separate process (the main process never imports it), imageio-ffmpeg/mutagen are lazy, no background prefetching; download requests spawn **no CMD windows** on Windows; Python **3.8+** is enough (auto-checked by CI).

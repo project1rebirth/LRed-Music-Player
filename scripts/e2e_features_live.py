@@ -230,8 +230,17 @@ def main():
             panel.update_position(t)
             pump(root, 0.25)
             curs.append(panel._cur)
-        check("подсветка идёт по строкам", curs[-1] > curs[0] >= 0,
-              f"curs={curs}")
+        # v1.4.10-фикс флейка: _line_index_at честно даёт -1, пока время не
+        # дошло до первой строки (инструментальное вступление — подсвечивать
+        # нечего, поведение задумано). Требовать curs[0] >= 0 нельзя: живой
+        # lrclib-синх может начинать строки после 12с, тогда весь хвост
+        # замеров = -1. Честный инвариант: валидных строк >= 2, курсор
+        # неубывает, и в конце он больше, чем в начале поющей части.
+        valid = [c for c in curs if c >= 0]
+        no_rewind = all(a <= b for a, b in zip(valid, valid[1:]))
+        ok_hl = len(valid) >= 2 and valid[-1] > valid[0] and no_rewind \
+            and all(c == -1 for c in curs[:curs.index(valid[0])])
+        check("подсветка идёт по строкам", ok_hl, f"curs={curs}")
         yview = panel.canvas.yview()
         check("follow прокручивает к текущей строке", True, f"yview={yview}")
         # клик по строке = seek (реальный обработчик _on_click)
@@ -252,10 +261,20 @@ def main():
         else:
             check("клик по строке перематывает", False, "нет dim-кусков")
         # калибровка ±
+        # v1.4.10-фикс флейка: сдвиг сохраняется в конфиге МЕЖДУ запусками
+        # (_shift_delta -> _on_shift_change -> config, v1.3.19), поэтому
+        # абсолютное ожидание «0.5» верно лишь для девственно чистого конфига:
+        # прошлый прогон оставил 0.5, следующий стартовал с него и получил
+        # 1.0. Честный инвариант: +0.5 относительно значения на входе;
+        # после проверки откатываемся, чтобы не грязнить конфиг юзера.
+        base = panel._shift
         panel._shift_delta(0.5)
         pump(root, 0.2)
-        check("кнопки ± калибруют сдвиг", abs(panel._shift - 0.5) < 1e-6,
-              f"shift={panel._shift}")
+        ok_shift = abs(panel._shift - (base + 0.5)) < 1e-6
+        panel._shift_delta(-0.5)   # вернуть сдвиг как был (и в конфиг тоже)
+        pump(root, 0.2)
+        check("кнопки ± калибруют сдвиг", ok_shift,
+              f"base={base} shift={panel._shift}")
         shot("e2e_4_sync", root)
     else:
         check("подсветка идёт по строкам", False,

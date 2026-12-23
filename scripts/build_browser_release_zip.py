@@ -7,7 +7,7 @@
 Без вшитого движка: Win требует WebView2 Runtime (уже в Win10/11) и
 pythonnet; Linux — gir1.2-webkit2-4.1. Лаунчеры сами ставят pip-зависимость
 и подсказывают apt-строку.
-Запуск: python3 scripts/build_browser_release_zip.py
+Запуск: python3 scripts/build_release_zip.py (в CI и локально)
 """
 import shutil
 import subprocess
@@ -15,13 +15,14 @@ import sys
 import zipfile
 from pathlib import Path
 
-REPO = Path("/home/z/my-project/lred-browser")
+REPO = Path(__file__).resolve().parent.parent
 VERSION = (REPO / "VERSION").read_text().strip()
 OUT = REPO / "dist"
 OUT.mkdir(exist_ok=True)
 
 COMMON = ["main.py", "VERSION", "README.md", "README.ru.md",
-          "LICENSE", "CHANGELOG.md"]
+          "LICENSE", "CHANGELOG.md",
+          "assets/icon.ico", "assets/icon.png"]
 PKG = "lred_browser"
 
 BAT = """@echo off
@@ -74,7 +75,12 @@ DATA
   Settings/bookmarks/history/session: ~/.lred-browser (Windows) or
   ~/.config/lred-browser (Linux, XDG). Downloads go to ~/Downloads.
 
-Optional URLs on the command line: { 'run_lred.bat example.org' if False else 'run_lred.bat example.org  /  ./run_lred.sh example.org' }
+READY-MADE EXE
+  A portable LRedBrowser.exe (Python + WebView2 SDK inside, with the app
+  icon, no install) is attached to the GitHub release:
+  https://github.com/project1rebirth/LRed-browser/releases
+
+Optional URLs on the command line: run_lred.bat example.org  /  ./run_lred.sh example.org
 License: MIT (see LICENSE). Source: https://github.com/project1rebirth/LRed-browser
 """
 

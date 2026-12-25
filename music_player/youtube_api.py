@@ -115,6 +115,12 @@ AUTO_HEAL = True
 SEARCH_TIMEOUT_S = 60       # на одну попытку поиска
 DOWNLOAD_TIMEOUT_S = 600    # на одну попытку скачивания (страховка от зависшего воркера)
 
+# v1.4.10 (security): жёсткий потолок размера alt-скачивания. Трек 192k mp3
+# ~15-20 MB даже на час — 250 MB с запасом. Ломой/кривой инстанс может отдать
+# content-length меньше реального (или стримить бесконечно) — проверяем И
+# заявленный total, И фактические байты в цикле; иначе зальёт диск (DoS).
+ALT_MAX_DOWNLOAD_BYTES = 250 * 1024 * 1024
+
 # Воркер-процесс обязан читать stdin/писать stdout в UTF-8. Без этого
 # на русской Windows пайпы наследуют локальную кодировку (cp1251) и
 # кириллические запросы декодировались в абракадабру — YouTube искал
@@ -1161,6 +1167,9 @@ class YouTubeAPI:
                               headers={"User-Agent": yt_alt_api._UA}) as r:
                 r.raise_for_status()
                 total = int(r.headers.get("content-length") or 0)
+                if total > ALT_MAX_DOWNLOAD_BYTES:
+                    raise RuntimeError(f"content-length {total} байт — выше лимита "
+                                       f"{ALT_MAX_DOWNLOAD_BYTES}")
                 done = 0
                 last_pb = 0.0
                 with open(raw_path, "wb") as f:
@@ -1174,6 +1183,10 @@ class YouTubeAPI:
                             except Exception:
                                 pass
                         if chunk:
+                            # инстанс мог соврать в content-length — считаем фактические байты
+                            if done + len(chunk) > ALT_MAX_DOWNLOAD_BYTES:
+                                raise RuntimeError("фактический размер превысил лимит "
+                                                   f"{ALT_MAX_DOWNLOAD_BYTES} (инстанс врёт?)")
                             f.write(chunk)
                             done += len(chunk)
                         # троттлинг прогресса 0.5с — как у воркера: UI-очередь не заливаем

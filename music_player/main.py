@@ -148,7 +148,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.9"
+VERSION = "1.4.10"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -457,6 +457,11 @@ I18N = {
         "set_yt_header": "YouTube и 18+",
         "set_yt18": "Разрешить треки 18+ (обход возрастного ограничения)",
         "set_yt_cookies": "Cookies (chrome/firefox/edge или путь к cookies.txt):",
+        "set_yt_alt": "Скачивание YouTube через альтернативу (test):",
+        "set_yt_alt_off": "Выключено (yt-dlp)",
+        "set_yt_alt_hint": "Cobalt / Invidious / Piped — открытые API альтернатив youtube-dl: прямая аудио-ссылка одним запросом, без yt-dlp. Если бэкенд не ответит — плеер сам вернётся на yt-dlp.",
+        "set_yt_alt_instance": "URL инстанса (пусто = официальный api.cobalt.tools):",
+        "set_yt_alt_key": "Ключ API (официальному Cobalt обязателен):",
         "set_sc_header": "SoundCloud",
         "set_sc_cid": "client_id (если SoundCloud недоступен — вставьте свой, см. README):",
         "set_sc_cid_hint": "Оставьте пустым, чтобы использовать авто-поиск.",
@@ -777,6 +782,11 @@ I18N = {
         "set_yt_header": "YouTube & 18+",
         "set_yt18": "Allow 18+ tracks (age-gate bypass)",
         "set_yt_cookies": "Cookies (chrome/firefox/edge or path to cookies.txt):",
+        "set_yt_alt": "YouTube download via alternative backend (test):",
+        "set_yt_alt_off": "Off (yt-dlp)",
+        "set_yt_alt_hint": "Cobalt / Invidious / Piped — open APIs of youtube-dl alternatives: a direct audio link in one request, no yt-dlp. If the backend is down the player falls back to yt-dlp itself.",
+        "set_yt_alt_instance": "Instance URL (empty = official api.cobalt.tools):",
+        "set_yt_alt_key": "API key (required by official Cobalt):",
         "set_sc_header": "SoundCloud",
         "set_sc_cid": "client_id (if SoundCloud is unavailable — paste yours, see README):",
         "set_sc_cid_hint": "Leave empty to use automatic discovery.",
@@ -1197,6 +1207,11 @@ class LRed:
         ycfg = self.config.get("youtube", {})
         self.yt18_enabled = bool(ycfg.get("allow_explicit", False))
         self.yt_cookies = str(ycfg.get("cookies", "") or "")
+        # v1.4.10 (test): альтернативные бэкенды скачивания YouTube
+        # (Cobalt/Invidious/Piped — yt_alt_api.py); пусто = yt-dlp как всегда
+        self.yt_alt_backend = str(ycfg.get("alt_backend", "") or "")
+        self.yt_alt_base = str(ycfg.get("alt_instance", "") or "").strip()
+        self.yt_alt_key = str(ycfg.get("alt_key", "") or "").strip()
         # v1.4.10: самоисцеление yt-dlp (runtime-обновление при поломке
         # скачивания) — флаг живёт в youtube_api, читается воркером-потомком
         self.yt_auto_update = bool(ycfg.get("auto_update", True))
@@ -1215,6 +1230,10 @@ class LRed:
         self.sc_api = SoundCloudAPI()
         self.bc_api = BandcampAPI()
         self.yt_api = YouTubeAPI()
+        # v1.4.10 (test): альтернативный бэкенд скачивания применяется сразу
+        self.yt_api.alt_backend = self.yt_alt_backend
+        self.yt_api.alt_base = self.yt_alt_base
+        self.yt_api.alt_key = self.yt_alt_key
         self.dz_api = DeezerAPI()
         self.it_api = iTunesAPI()
         self.au_api = AudiusAPI()
@@ -7855,6 +7874,45 @@ class LRed:
                        bg="bg", fg="fg", selectcolor="bg_tertiary",
                        activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
 
+        # v1.4.10 (test): альтернативный бэкенд скачивания YouTube.
+        # Cobalt/Invidious/Piped — открытые API альтернатив youtube-dl.
+        # Порядок в alt_keys совпадает с alt_labels — маппинг по индексу.
+        alt_labels = (self.t("set_yt_alt_off"), "Cobalt (test)",
+                      "Invidious (test)", "Piped (test)")
+        alt_keys = ("", "cobalt", "invidious", "piped")
+        var_alt = tk.StringVar(value=alt_labels[alt_keys.index(self.yt_alt_backend)]
+                               if self.yt_alt_backend in alt_keys else alt_labels[0])
+        dlg(tk.Label(win, text=self.t("set_yt_alt"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                 font=(self.ui_family, 9), anchor="w"),
+                 bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(6, 1))
+        dlg(ttk.Combobox(win, textvariable=var_alt, values=list(alt_labels),
+                     state="readonly", font=(self.ui_family, 9),
+                     style="Custom.TCombobox")).pack(fill="x", padx=16, pady=(0, 2))
+        dlg(tk.Label(win, text=self.t("set_yt_alt_hint"), bg=COLORS["bg"],
+                 fg=COLORS["fg_secondary"], font=(self.ui_family, 8),
+                 anchor="w", wraplength=420, justify=tk.LEFT),
+                 bg="bg", fg="fg_secondary").pack(fill="x", padx=16)
+        dlg(tk.Label(win, text=self.t("set_yt_alt_instance"), bg=COLORS["bg"],
+                 fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor="w"),
+                 bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(4, 1))
+        var_alt_base = tk.StringVar(value=self.yt_alt_base)
+        dlg(tk.Entry(win, textvariable=var_alt_base, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
+                 insertbackground=COLORS["fg"], font=(self.ui_family, 9), relief=tk.FLAT,
+                 highlightthickness=1, highlightcolor=COLORS["accent_yt"],
+                 highlightbackground=COLORS["border"]),
+                 bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border"
+                 ).pack(fill="x", padx=16, ipady=3)
+        dlg(tk.Label(win, text=self.t("set_yt_alt_key"), bg=COLORS["bg"],
+                 fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor="w"),
+                 bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(4, 1))
+        var_alt_key = tk.StringVar(value=self.yt_alt_key)
+        dlg(tk.Entry(win, textvariable=var_alt_key, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
+                 insertbackground=COLORS["fg"], font=(self.ui_family, 9), relief=tk.FLAT,
+                 highlightthickness=1, highlightcolor=COLORS["accent_yt"],
+                 highlightbackground=COLORS["border"]),
+                 bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border"
+                 ).pack(fill="x", padx=16, ipady=3)
+
         # ===== yt-dlp: версия + обновление одной кнопкой (v1.3.22) =====
         # Устаревший yt-dlp -> YouTube-поиск молча приходит пустым. Версию
         # узнаём в воркере (yt_dlp живёт и умирает в потомке), обновляем
@@ -8257,11 +8315,26 @@ class LRed:
             # YouTube 18+ и cookies — применяются сразу к следующему треку
             self.yt18_enabled = bool(var_yt18.get())
             self.yt_cookies = var_cookies.get().strip()
+            # v1.4.10 (test): альтернативный бэкенд скачивания применяется
+            # сразу к следующему треку (и пишется в config.json)
+            try:
+                self.yt_alt_backend = alt_keys[alt_labels.index(var_alt.get())] \
+                    if var_alt.get() in alt_labels else ""
+            except Exception:
+                self.yt_alt_backend = ""
+            self.yt_alt_base = var_alt_base.get().strip()
+            self.yt_alt_key = var_alt_key.get().strip()
             self.config["youtube"] = {
                 "allow_explicit": self.yt18_enabled,
                 "cookies": self.yt_cookies,
                 "auto_update": bool(var_yt_autoheal.get()),
+                "alt_backend": self.yt_alt_backend or None,
+                "alt_instance": self.yt_alt_base or None,
+                "alt_key": self.yt_alt_key or None,
             }
+            self.yt_api.alt_backend = self.yt_alt_backend
+            self.yt_api.alt_base = self.yt_alt_base
+            self.yt_api.alt_key = self.yt_alt_key
             # v1.4.10: галка самоисцеления применяется сразу к следующей поломке
             self.yt_auto_update = bool(var_yt_autoheal.get())
             try:

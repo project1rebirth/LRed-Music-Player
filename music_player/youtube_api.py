@@ -511,6 +511,12 @@ class YouTubeAPI:
         # v1.4.8: вид последней неудачи скачивания (None | "bot_wall") —
         # UI показывает честное «включи cookies», а не безликую ошибку
         self.last_fail_kind = None
+        # v1.4.10 (test): альтернативные бэкенды скачивания вместо yt-dlp —
+        # Cobalt / Invidious / Piped (см. yt_alt_api.py). Задаются в настройках;
+        # пусто = обычный путь через воркер yt-dlp.
+        self.alt_backend = ""   # "" | "cobalt" | "invidious" | "piped"
+        self.alt_base = ""      # URL инстанса (пусто = официальный для cobalt)
+        self.alt_key = ""       # Api-Key (нужен официальному Cobalt)
         self.ydl_base_opts = {
             "nocheckcertificate": True,
             "quiet": True,
@@ -955,6 +961,19 @@ class YouTubeAPI:
         print(f"[YT] URL: {url[:80]}...")
         print(f"[YT] 18+ обход: {'вкл' if allow_explicit else 'выкл'} | cookies: {'да' if self._cookie_opts(cookies) else 'нет'}")
 
+        # v1.4.10 (test): альтернативный бэкенд (Cobalt/Invidious/Piped) —
+        # один HTTP-запрос вместо полного extract'а yt-dlp. Если бэкенд молчит,
+        # вернёт None и мы прозрачно падаем в обычную цепочку yt-dlp ниже:
+        # режим test никогда не ломает скачивание.
+        if self.alt_backend:
+            alt = self._try_alt_download(url, base_path, progress_callback, cancel_check)
+            if alt == CANCELLED:
+                return CANCELLED
+            if alt:
+                print(f"[YT] alt-backend '{self.alt_backend}': готово")
+                return alt
+            print(f"[YT] alt-backend '{self.alt_backend}': не ответил — fallback на yt-dlp")
+
         # v1.3.30-фикс: срезаем ровно суффикс ".mp3". Раньше replace() заменял
         # ВСЕ вхождения по всему пути — каталог с ".mp3" в имени ломал путь.
         base_path = output_path[:-4] if output_path.endswith(".mp3") else output_path
@@ -1101,6 +1120,109 @@ class YouTubeAPI:
 
         print(f"[YT] === СКАЧИВАНИЕ ЗАВЕРШЕНО ===\n")
         return saved_file
+
+    def _try_alt_download(self, url, base_path, progress_callback=None, cancel_check=None):
+        """v1.4.10 (test): скачать аудио через альтернативный бэкенд.
+
+        Возвращает путь к файлу | None (бэкенд не сработал — fallback на yt-dlp)
+        | CANCELLED. Никогда не бросает исключений наружу.
+        Cobalt отдаёт готовый MP3 (туннель с конвертом на своей стороне);
+        Invidious/Piped дают m4a — конвертим встроенным ffmpeg в mp3 192k.
+        """
+        import yt_alt_api
+
+        try:
+            ext, direct = yt_alt_api.resolve_audio(
+                url, self.alt_backend, base=self.alt_base, api_key=self.alt_key)
+        except Exception as e:
+            log_error(f"YT alt[{self.alt_backend}]: {e}")
+            return None
+        if not direct:
+            return None
+
+        import requests
+        raw_path = base_path + ext
+        mp3_path = base_path + ".mp3"
+
+        def _alt_cleanup():
+            """Недокачка/заглушка не должна остаться: кэш-логика UI ищет файлы
+            base_path.{mp3,m4a,webm,...} по размеру >= 100 KB — частичный файл
+            мог бы быть потом «сыгран» как кэшированный."""
+            for p in (raw_path, mp3_path):
+                try:
+                    if os.path.exists(p):
+                        os.remove(p)
+                except OSError:
+                    pass
+
+        print(f"[YT] alt-backend '{self.alt_backend}': качаем прямую ссылку")
+        try:
+            with requests.get(direct, stream=True, timeout=(10, 30),
+                              headers={"User-Agent": yt_alt_api._UA}) as r:
+                r.raise_for_status()
+                total = int(r.headers.get("content-length") or 0)
+                done = 0
+                last_pb = 0.0
+                with open(raw_path, "wb") as f:
+                    for chunk in r.iter_content(1024 * 1024):
+                        if cancel_check is not None:
+                            try:
+                                if cancel_check():
+                                    f.close()
+                                    _alt_cleanup()
+                                    return CANCELLED
+                            except Exception:
+                                pass
+                        if chunk:
+                            f.write(chunk)
+                            done += len(chunk)
+                        # троттлинг прогресса 0.5с — как у воркера: UI-очередь не заливаем
+                        now = time.monotonic()
+                        if progress_callback and total and (now - last_pb) >= 0.5:
+                            last_pb = now
+                            try:
+                                progress_callback(done, total)
+                            except Exception:
+                                pass
+        except Exception as e:
+            log_error(f"YT alt[{self.alt_backend}]: скачивание упало: {e}")
+            _alt_cleanup()
+            return None
+
+        # инстансы иногда кладут HTML-заглушку — проверяем размер как кэш-логика UI
+        try:
+            if os.path.getsize(raw_path) < 100 * 1024:
+                raise RuntimeError("файл подозрительно мал (заглушка/ошибка)")
+        except Exception as e:
+            log_error(f"YT alt[{self.alt_backend}]: {e}")
+            _alt_cleanup()
+            return None
+
+        if ext != ".mp3":
+            ffmpeg = get_ffmpeg_exe()
+            try:
+                proc = subprocess.run(
+                    [ffmpeg, "-y", "-loglevel", "error", "-i", raw_path,
+                     "-vn", "-codec:a", "libmp3lame", "-b:a", "192k", mp3_path],
+                    capture_output=True, timeout=300)
+                if proc.returncode != 0 or not os.path.exists(mp3_path) \
+                        or os.path.getsize(mp3_path) < 100 * 1024:
+                    raise RuntimeError(f"ffmpeg rc={proc.returncode}: "
+                                       f"{(proc.stderr or b'')[-200:]}")
+            except Exception as e:
+                log_error(f"YT alt[{self.alt_backend}]: конверт в mp3 не удался: {e}")
+                _alt_cleanup()
+                return None
+            try:
+                os.remove(raw_path)
+            except OSError:
+                pass
+        try:
+            progress_callback and progress_callback(
+                os.path.getsize(mp3_path), os.path.getsize(mp3_path))
+        except Exception:
+            pass
+        return mp3_path
 
     @staticmethod
     def _clean_partials(base_path):

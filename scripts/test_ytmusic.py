@@ -311,7 +311,7 @@ check("E4. set_js_ok/set_js_missing в RU и EN (+ использование в
       main_src.count('"set_js_ok":') == 2 and main_src.count('"set_js_missing":') == 2
       and 'set_js_ok", js_runtime' in main_src,
       str(main_src.count('"set_js_ok":')))
-check("E5. VERSION == 1.4.9", 'VERSION = "1.4.9"' in main_src)
+check("E5. VERSION == 1.4.10", 'VERSION = "1.4.10"' in main_src)
 
 req_src = open(os.path.join(BASE, "requirements.txt"), encoding="utf-8").read()
 check("E6. requirements содержит yt-dlp-ejs==0.9.0", "yt-dlp-ejs==0.9.0" in req_src)

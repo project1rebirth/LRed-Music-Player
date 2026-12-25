@@ -53,6 +53,11 @@ else:
 # mutagen (v1.4.0): теги+обложки «Сохранить на диск» — импортируется
 # в exporter.py в try/except, подстраховка hiddenimports от потери части.
 hiddenimports += ["PIL.ImageTk", "PIL._tkinter_finder",
+                  # v1.4.10: альтернативные бэкенды скачивания YouTube
+                  # (Cobalt/Invidious/Piped). Импорт живёт внутри метода
+                  # youtube_api._try_alt_download — Analysis его видит, но
+                  # после истории с PIL._tkinter_finder подстраховываемся.
+                  "yt_alt_api",
                   "mutagen", "mutagen.id3", "mutagen.flac", "mutagen.oggvorbis"]
 
 # pynput (глобальные медиа-хоткеи): бэкенд выбирается importlib'ом в

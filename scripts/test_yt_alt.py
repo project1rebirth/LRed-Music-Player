@@ -278,6 +278,52 @@ class TestTryAltDownload(unittest.TestCase):
         self.assertEqual(api.alt_base, "")
         self.assertEqual(api.alt_key, "")
 
+    def test_download_track_end_to_end_alt(self):
+        """Регрессия порядка кода: download_track с включённым бэкендом не
+        должен падать NameError (base_path вычисляется ДО alt-блока) и
+        возвращает файл ещё до запуска воркера yt-dlp."""
+        big = b"e" * (200 * 1024)
+        with patch("yt_alt_api.resolve_audio", return_value=(".mp3", "http://d/x.mp3")), \
+             patch("requests.get", return_value=_FakeStream([big], len(big))), \
+             patch.object(self.api, "_run_worker") as rw, \
+             patch.object(self.api, "_run_inprocess") as ri:
+            res = self.api.download_track(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                self.base + ".mp3")
+        self.assertEqual(res, self.base + ".mp3")
+        self.assertTrue(os.path.exists(self.base + ".mp3"))
+        rw.assert_not_called()   # yt-dlp не трогали — бэкенд справился
+        ri.assert_not_called()
+
+    def _ytdlp_ok(self):
+        """Мок успешного воркера: файл реально на диске (download_track
+        проверяет существование и размер >= 100 KB)."""
+        p = self.base + ".mp3"
+        with open(p, "wb") as f:
+            f.write(b"w" * (150 * 1024))
+        return ({"status": "ok", "path": p}, False)
+
+    def test_download_track_alt_dead_falls_to_ytdlp(self):
+        """Мёртвый бэкенд: download_track обязан дожить до yt-dlp-цепочки,
+        а не упасть с NameError/Exception."""
+        with patch("yt_alt_api.resolve_audio", return_value=(None, None)), \
+             patch.object(self.api, "_run_worker", side_effect=lambda *a, **k: self._ytdlp_ok()) as rw:
+            res = self.api.download_track(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                self.base + ".mp3")
+        self.assertEqual(res, self.base + ".mp3")
+        rw.assert_called()       # фолбэк реально дошёл до воркера
+
+    def test_download_track_unknown_backend_graceful(self):
+        """Ручная правка config (backend='newpipe') — не крашит скачивание:
+        resolve_audio бросит ValueError, alt-путь его гасит, идём в yt-dlp."""
+        self.api.alt_backend = "newpipe"
+        with patch.object(self.api, "_run_worker", side_effect=lambda *a, **k: self._ytdlp_ok()) as rw:
+            res = self.api.download_track("https://youtu.be/dQw4w9WgXcQ",
+                                          self.base + ".mp3")
+        self.assertEqual(res, self.base + ".mp3")
+        rw.assert_called()
+
 
 class TestMainPyIntegration(unittest.TestCase):
     """main.py не импортируем (tkinter) — проверяем ключи регулярками."""

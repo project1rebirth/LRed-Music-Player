@@ -121,6 +121,7 @@ def resolve_cobalt(url, base="", api_key="", timeout=20):
         _log_fail("cobalt", e)
         return None, None
 
+
 def resolve_invidious(video_id, base, timeout=20):
     """Invidious: GET /api/v1/videos/{id} -> adaptiveFormats.
     Возвращает (ext, url) | (None, None) — самогасится на любой ошибке."""

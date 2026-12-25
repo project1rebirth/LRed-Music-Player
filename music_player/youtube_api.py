@@ -967,10 +967,15 @@ class YouTubeAPI:
         print(f"[YT] URL: {url[:80]}...")
         print(f"[YT] 18+ обход: {'вкл' if allow_explicit else 'выкл'} | cookies: {'да' if self._cookie_opts(cookies) else 'нет'}")
 
+        # v1.3.30-фикс: срезаем ровно суффикс ".mp3". Раньше replace() заменял
+        # ВСЕ вхождения по всему пути — каталог с ".mp3" в имени ломал путь.
+        base_path = output_path[:-4] if output_path.endswith(".mp3") else output_path
+
         # v1.4.10 (test): альтернативный бэкенд (Cobalt/Invidious/Piped) —
         # один HTTP-запрос вместо полного extract'а yt-dlp. Если бэкенд молчит,
         # вернёт None и мы прозрачно падаем в обычную цепочку yt-dlp ниже:
-        # режим test никогда не ломает скачивание.
+        # режим test никогда не ломает скачивание. (Порядок: base_path уже
+        # вычислен выше — ревью ловило NameError при включённом бэкенде.)
         if self.alt_backend:
             alt = self._try_alt_download(url, base_path, progress_callback, cancel_check)
             if alt == CANCELLED:
@@ -980,9 +985,6 @@ class YouTubeAPI:
                 return alt
             print(f"[YT] alt-backend '{self.alt_backend}': не ответил — fallback на yt-dlp")
 
-        # v1.3.30-фикс: срезаем ровно суффикс ".mp3". Раньше replace() заменял
-        # ВСЕ вхождения по всему пути — каталог с ".mp3" в имени ломал путь.
-        base_path = output_path[:-4] if output_path.endswith(".mp3") else output_path
         dl_opts = {
             "outtmpl": base_path + ".%(ext)s",
             "postprocessors": [{

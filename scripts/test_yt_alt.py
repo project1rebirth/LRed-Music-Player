@@ -245,6 +245,23 @@ class TestTryAltDownload(unittest.TestCase):
             self.assertIsNone(self.api._try_alt_download("u", self.base))
         self.assertEqual(os.listdir(self.tmp), [])
 
+    def test_content_length_over_limit_refused(self):
+        big = b"x" * (10 * 1024)   # реальных байт мало, заголовок врёт в большую сторону
+        with patch("yt_alt_api.resolve_audio", return_value=(".mp3", "http://d/x")), \
+             patch.object(youtube_api, "ALT_MAX_DOWNLOAD_BYTES", 8 * 1024), \
+             patch("requests.get", return_value=_FakeStream([big], 10 * 1024 * 1024)):
+            self.assertIsNone(self.api._try_alt_download("u", self.base))
+        self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_lying_content_length_aborts_midstream(self):
+        # инстанс врёт: content-length маленький, а чанки идут сверх лимита
+        chunk = b"l" * (100 * 1024)
+        with patch("yt_alt_api.resolve_audio", return_value=(".mp3", "http://d/x")), \
+             patch.object(youtube_api, "ALT_MAX_DOWNLOAD_BYTES", 150 * 1024), \
+             patch("requests.get", return_value=_FakeStream([chunk] * 10, len(chunk))):
+            self.assertIsNone(self.api._try_alt_download("u", self.base))
+        self.assertEqual(os.listdir(self.tmp), [], "частичный файл должен быть снесён")
+
     def test_progress_throttled(self):
         big = b"z" * (200 * 1024)
         prog = []

@@ -82,6 +82,7 @@ jobs:
             test_wizard.py \
             test_yt_hook.py \
             test_ui_family.py \
+            test_fonts.py \
             test_settings_dialog.py \
             test_ui_smoke.py \
             test_themes_ui.py \

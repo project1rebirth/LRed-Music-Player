@@ -101,17 +101,24 @@ def build_icons(mode="emoji"):
     return icons
 
 
+# Текущее действующее семейство (кэш ui_family(); меняется apply_ui_font)
 _UI_FAMILY = None
+# Кэш автоподбора — не зависит от выбора пользователя
+_AUTO_FAMILY = None
+# Выбор пользователя из config.ui.font (None/"" = авто-подбор)
+_USER_FAMILY = None
+# Общие именованные шрифты UI: (size, weight, slant) -> tkfont.Font
+_FONTS = {}
 
 
-def ui_family(root=None):
-    """Семейство шрифта для текста интерфейса: "Segoe UI" на Windows (родной вид),
-    на прочих системах — первый реально доступный шрифт с кириллицей.
+def _auto_family(root=None):
+    """Автоподбор семейства без учёта выбора пользователя: "Segoe UI" на Windows
+    (родной вид), на прочих системах — первый реально доступный шрифт с кириллицей.
     Раньше "Segoe UI" был захардкожен: Tk молча подставлял фолбэк, который на
     некоторых системах не имел кириллицы — текст превращался в квадратики."""
-    global _UI_FAMILY
-    if _UI_FAMILY is not None:
-        return _UI_FAMILY
+    global _AUTO_FAMILY
+    if _AUTO_FAMILY is not None:
+        return _AUTO_FAMILY
     try:
         fams = set(tkfont.families(root)) if root is not None else set(tkfont.families())
     except Exception:
@@ -119,11 +126,97 @@ def ui_family(root=None):
     for cand in ("Segoe UI", "Noto Sans", "DejaVu Sans", "Tahoma",
                  "Noto Sans SC", "Arial", "Helvetica"):
         if cand in fams:
-            _UI_FAMILY = cand
+            _AUTO_FAMILY = cand
             break
     else:
-        _UI_FAMILY = "TkDefaultFont"  # последнее средство — встроенный шрифт Tk
+        _AUTO_FAMILY = "TkDefaultFont"  # последнее средство — встроенный шрифт Tk
+    return _AUTO_FAMILY
+
+
+def _family_available(family, root=None):
+    """Реально ли установлено семейство в системе. Если перечислить шрифты
+    не удалось (нет окна) — не блокируем: Tk сам подставит ближайший фолбэк."""
+    if not family:
+        return False
+    try:
+        fams = set(tkfont.families(root)) if root is not None else set(tkfont.families())
+    except Exception:
+        return True
+    if not fams:
+        return True
+    return family in fams
+
+
+def ui_family(root=None):
+    """Семейство шрифта для текста интерфейса.
+    Порядок: выбор пользователя (config.ui.font -> set_user_font) -> автоподбор."""
+    global _UI_FAMILY
+    if _USER_FAMILY and _family_available(_USER_FAMILY, root):
+        _UI_FAMILY = _USER_FAMILY
+        return _UI_FAMILY
+    if _UI_FAMILY is None or _UI_FAMILY == _USER_FAMILY:
+        _UI_FAMILY = _auto_family(root)
     return _UI_FAMILY
+
+
+def set_user_font(family, root=None):
+    """Запоминает выбор пользователя (config.ui.font) ДО построения UI.
+    Незнакомое/пустое семейство сбрасывается в авто. -> True, если применено."""
+    global _USER_FAMILY
+    if family and _family_available(family, root):
+        _USER_FAMILY = family
+        return True
+    _USER_FAMILY = None
+    return False
+
+
+def apply_ui_font(family, root=None):
+    """Живая смена шрифта интерфейса (v1.4.12, из окна настроек).
+    Все текстовые шрифты UI — общие именованные tkfont.Font (реестр _FONTS):
+    один configure(family=...) и Tk сам перерисовывает ВСЕ виджеты, ссылающиеся
+    на них, — без рестарта и пересоздания окна (тот же приём, что у живых тем).
+    family="" / None — вернуть авто-подбор. -> True, если применено."""
+    global _USER_FAMILY, _UI_FAMILY
+    if family:
+        if not _family_available(family, root):
+            return False
+        _USER_FAMILY = family
+        _UI_FAMILY = family
+    else:
+        _USER_FAMILY = None
+        _UI_FAMILY = _auto_family(root)
+    for f in _FONTS.values():
+        try:
+            f.configure(family=_UI_FAMILY)
+        except Exception:
+            pass  # шрифт-заглушка Tk — переживаем, остальные перекрасятся
+    return True
+
+
+def ui_font(size, weight="normal", slant="roman"):
+    """Общий именованный шрифт UI на (размер, вес, наклон).
+    Виджеты с одинаковым ui_font(N) делят ОДИН Font-объект — потому
+    apply_ui_font() обновляет их все разом, живьём. Заменяет старые
+    кортежи font=(family, N[, weight]), которые запекали семейство в момент
+    создания виджета и не позволяли сменить его без пересоздания окна."""
+    key = (int(size), weight, slant)
+    f = _FONTS.get(key)
+    if f is None:
+        fam = _UI_FAMILY or _auto_family()
+        f = tkfont.Font(family=fam, size=int(size), weight=weight, slant=slant)
+        _FONTS[key] = f
+    return f
+
+
+def list_ui_families(root=None):
+    """Все семейства шрифтов, установленные в системе, по алфавиту
+    (без учёта регистра) — для комбобокса выбора шрифта в настройках."""
+    try:
+        fams = tkfont.families(root) if root is not None else tkfont.families()
+    except Exception:
+        return []
+    uniq = sorted({str(f).strip() for f in fams if str(f).strip()}, key=str.lower)
+    return uniq
 
 
 def load_font(root, size=14, emoji=True):

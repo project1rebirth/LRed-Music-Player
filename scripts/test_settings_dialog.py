@@ -7,6 +7,7 @@ os.chdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 os.environ["SDL_AUDIODRIVER"] = "dummy"
 
 import tkinter as tk
+from tkinter import ttk
 import main as M
 
 # v1.4.11: тест больше не зависит от языка в config.json, оставшегося от
@@ -93,6 +94,10 @@ for ch in all_descendants(win3):
     except Exception:
         pass
     if isinstance(ch, tk.Entry):
+        # v1.4.12: ttk.Combobox (шрифт интерфейса) — подкласс tk.Entry в tkinter,
+        # но это не поле ввода настроек: отфильтровываем все ttk-наследники
+        if isinstance(ch, ttk.Entry):
+            continue
         entries3.append(ch)
 joined3 = " | ".join(texts3)
 assert "SoundCloud" in joined3, f"нет секции SoundCloud: {joined3}"

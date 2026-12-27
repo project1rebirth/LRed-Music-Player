@@ -36,13 +36,13 @@ import re
 import threading
 import time
 import tkinter as tk
-import tkinter.font as tkfont
 import urllib.error
 import urllib.parse
 import urllib.request
 from tkinter import ttk
 
 from themes import COLORS  # живой словарь темы, мутируется apply_theme()
+from icons import ui_font  # общий именованный шрифт UI — живая смена семейства
 from utils import log_error, CACHE_DIR
 
 VERSION_TXT = "1.4.4"
@@ -614,12 +614,12 @@ class LyricsPanel(tk.Frame):
         head.pack(fill=tk.X)
         self.lbl_title = tk.Label(head, text=f"🎤 {t_func('lyrics_title')}",
                                   bg=COLORS["bg"], fg=COLORS["fg"],
-                                  font=(ui_family, 10, "bold"), anchor="w")
+                                  font=ui_font(10, "bold"), anchor="w")
         self.lbl_title.pack(side=tk.LEFT)
         self.btn_close = tk.Button(head, text="✕", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
                                    activebackground=COLORS["hover"], activeforeground=COLORS["fg"],
                                    relief=tk.FLAT, cursor="hand2", bd=0,
-                                   font=(ui_family, 9, "bold"), padx=8, pady=1,
+                                   font=ui_font(9, "bold"), padx=8, pady=1,
                                    command=self._close_clicked)
         self.btn_close.pack(side=tk.RIGHT)
         # --- калибровка ±: если трек/источник врут на полсекунды, юзер сам
@@ -630,23 +630,23 @@ class LyricsPanel(tk.Frame):
                                          bg=COLORS["bg"], fg=COLORS["fg_secondary"],
                                          activebackground=COLORS["hover"], activeforeground=COLORS["fg"],
                                          relief=tk.FLAT, cursor="hand2", bd=0,
-                                         font=(ui_family, 9, "bold"), padx=2, pady=1,
+                                         font=ui_font(9, "bold"), padx=2, pady=1,
                                          command=lambda: self._shift_delta(-SHIFT_STEP))
         self.lbl_shift = tk.Label(head, text=self._shift_label(), bg=COLORS["bg"],
                                   fg=COLORS["fg_secondary"], width=7,
-                                  font=(ui_family, 8), anchor="e")
+                                  font=ui_font(8), anchor="e")
         self.btn_shift_plus = tk.Button(head, text="+", width=2,
                                         bg=COLORS["bg"], fg=COLORS["fg_secondary"],
                                         activebackground=COLORS["hover"], activeforeground=COLORS["fg"],
                                         relief=tk.FLAT, cursor="hand2", bd=0,
-                                        font=(ui_family, 9, "bold"), padx=2, pady=1,
+                                        font=ui_font(9, "bold"), padx=2, pady=1,
                                         command=lambda: self._shift_delta(SHIFT_STEP))
         self.btn_shift_plus.pack(side=tk.RIGHT)
         self.lbl_shift.pack(side=tk.RIGHT)
         self.btn_shift_minus.pack(side=tk.RIGHT)
         self.lbl_state = tk.Label(head, text="", bg=COLORS["bg"],
                                   fg=COLORS["fg_secondary"],
-                                  font=(ui_family, 8), anchor="e")
+                                  font=ui_font(8), anchor="e")
         self.lbl_state.pack(side=tk.RIGHT, padx=(0, 6))
 
         body = tk.Frame(self, bg=COLORS["bg"])
@@ -666,7 +666,7 @@ class LyricsPanel(tk.Frame):
                                     activebackground=COLORS["accent_hover"],
                                     activeforeground=COLORS["accent_fg"],
                                     relief=tk.FLAT, cursor="hand2", bd=0,
-                                    font=(ui_family, 8, "bold"), padx=10, pady=3,
+                                    font=ui_font(8, "bold"), padx=10, pady=3,
                                     command=self._jump_to_current)
         self.btn_follow.place_forget()
 
@@ -857,8 +857,8 @@ class LyricsPanel(tk.Frame):
 
     def _fonts(self):
         if self._font_small is None:
-            self._font_small = tkfont.Font(family=self._family, size=11)
-            self._font_cur = tkfont.Font(family=self._family, size=13, weight="bold")
+            self._font_small = ui_font(11)
+            self._font_cur = ui_font(13, "bold")
         return self._font_small, self._font_cur
 
     def _wrap_chunks(self, text, font, width):
@@ -897,7 +897,7 @@ class LyricsPanel(tk.Frame):
         if self._kind in (K_NONE, K_ERROR, K_INSTRUMENTAL) and not self._lines:
             cid = self.canvas.create_text(
                 w // 2 + 15, view_h // 2, text=self._t(self._state_key), width=w,
-                fill=COLORS["fg_secondary"], font=(self._family, 9, "italic"),
+                fill=COLORS["fg_secondary"], font=ui_font(9, slant="italic"),
                 anchor="center", justify="center", tags=("msg",))
             self._chunks = [(view_h // 2, cid, "msg")]
             return

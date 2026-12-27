@@ -132,7 +132,8 @@ from playlist_import import (from_url as pl_from_url, from_file as pl_from_file,
 from artist_profile import ArtistProfiles, REASON_NO_ID
 from recommendations import RecommendationsFeed, MAX_SEEDS, FEED_GENRES
 from lyrics import LyricsFetcher, LyricsPanel
-from icons import load_font, build_icons, ui_family, vector_photo
+from icons import (load_font, build_icons, ui_family, ui_font, set_user_font,
+                   apply_ui_font, list_ui_families, vector_photo)
 # COLORS — ЖИВОЙ словарь текущей темы, единственный экземпляр лежит в themes.py
 # (импорт объекта, а не копия: apply_theme() мутирует его, и все видят новую палитру).
 from themes import (THEMES, THEME_ORDER, apply_theme, is_valid_theme, next_theme,
@@ -506,6 +507,12 @@ I18N = {
         "iface_nuclear": "Nuclear",
         "status_layout": "Интерфейс: {}",
         "set_layout": "Вид интерфейса:",
+        # v1.4.12: выбор шрифта интерфейса (живой предпросмотр)
+        "set_font": "Шрифт интерфейса:",
+        "set_font_auto": "Авто (как в системе)",
+        "set_font_hint": "Применяется сразу, без перезапуска. «Авто» — фирменный подбор с кириллицей (Segoe UI → Noto Sans → DejaVu Sans).",
+        "set_font_fail": "Шрифт не найден в системе",
+        "status_font": "Шрифт: {}",
         "nav_home": "Главная",
         "nav_search": "Поиск",
         "nav_library": "Медиатека",
@@ -855,6 +862,12 @@ I18N = {
         "iface_nuclear": "Nuclear",
         "status_layout": "Interface: {}",
         "set_layout": "Interface:",
+        # v1.4.12: UI font picker (live preview)
+        "set_font": "Interface font:",
+        "set_font_auto": "Auto (system default)",
+        "set_font_hint": "Applied instantly, no restart needed. “Auto” — the built-in Cyrillic-safe pick (Segoe UI → Noto Sans → DejaVu Sans).",
+        "set_font_fail": "Font not found on this system",
+        "status_font": "Font: {}",
         "nav_home": "Home",
         "nav_search": "Search",
         "nav_library": "Your Library",
@@ -1391,7 +1404,12 @@ class LRed:
         # Окно профиля артиста (v1.3.22): {window, tree, tracks, seq} | None
         self._artist_win = None
 
-        # Шрифт интерфейса: Segoe UI на Windows, честный фолбэк с кириллицей на прочих ОС
+        # Шрифт интерфейса (v1.4.12): сначала выбор пользователя из config.ui.font
+        # (неизвестное семейство -> авто), затем автоподбор как фолбэк. Выбор
+        # применяется ДО построения UI; живая смена — из окна настроек.
+        _font_cfg = str(self.config.get("ui", {}).get("font") or "")
+        if _font_cfg and not set_user_font(_font_cfg, self.root):
+            log_info("[FONT] Семейство из config.ui.font не найдено, авто-подбор: " + _font_cfg)
         self.ui_family = ui_family(self.root)
         self._init_tray()
         self._init_hotkeys()
@@ -1508,7 +1526,7 @@ class LRed:
         style.configure("Custom.Treeview", background=COLORS["bg_secondary"], foreground=COLORS["fg"],
                        fieldbackground=COLORS["bg_secondary"], rowheight=34, borderwidth=0)
         style.configure("Custom.Treeview.Heading", background=COLORS["bg_tertiary"], foreground=COLORS["fg"],
-                       font=(self.ui_family, 9, "bold"), borderwidth=0)
+                       font=ui_font(9, "bold"), borderwidth=0)
         style.map("Custom.Treeview", background=[("selected", COLORS["selection"])],
                   foreground=[("selected", COLORS["selection_fg"])])
         style.configure("Custom.Vertical.TScrollbar", background=COLORS["bg_tertiary"],
@@ -1519,7 +1537,7 @@ class LRed:
                   selectbackground=[("readonly", COLORS["selection"])])
         style.configure("Custom.TNotebook", background=COLORS["bg"], tabmargins=[2, 5, 2, 0])
         style.configure("Custom.TNotebook.Tab", background=COLORS["bg_tertiary"], foreground=COLORS["fg"],
-                        font=(self.ui_family, 10), padding=[12, 5])
+                        font=ui_font(10), padding=[12, 5])
         style.map("Custom.TNotebook.Tab", background=[("selected", COLORS["accent"])],
                   foreground=[("selected", COLORS["accent_fg"])], expand=[("selected", [1, 1, 1, 0])])
 
@@ -1696,7 +1714,7 @@ class LRed:
         self._picker_done = False
 
         dlg(tk.Label(win, text=self.t("theme_picker_title"), bg=COLORS["bg"], fg=COLORS["accent"],
-                     font=(self.ui_family, 11, "bold"), anchor="w"),
+                     font=ui_font(11, "bold"), anchor="w"),
             bg="bg", fg="accent").pack(fill="x", padx=16, pady=(12, 2))
 
         grid = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
@@ -1718,7 +1736,7 @@ class LRed:
             top = tk.Frame(card, bg=pal["bg"])
             top.pack(fill="x", padx=8, pady=(7, 0))
             tk.Label(top, text="Aa ♪", bg=pal["bg"], fg=pal["fg"],
-                     font=(self.ui_family, 11, "bold")).pack(side=tk.LEFT)
+                     font=ui_font(11, "bold")).pack(side=tk.LEFT)
             badges = tk.Frame(top, bg=pal["bg"])
             badges.pack(side=tk.RIGHT)
             for color in (pal["accent_dz"], pal["accent_bc"], pal["accent_it"]):
@@ -1728,7 +1746,7 @@ class LRed:
             pb.pack_propagate(False)
             tk.Frame(pb, bg=pal["progress_fill"], width=90, height=6).pack(side=tk.LEFT)
             tk.Label(card, text=self._theme_name(key), bg=pal["bg"], fg=pal["fg_secondary"],
-                     font=(self.ui_family, 8)).pack(side=tk.BOTTOM, anchor="w", padx=8, pady=(0, 5))
+                     font=ui_font(8)).pack(side=tk.BOTTOM, anchor="w", padx=8, pady=(0, 5))
             cards[key] = card
 
         def _on_card(key, dbl=False):
@@ -1783,17 +1801,17 @@ class LRed:
         win.bind("<Escape>", lambda _e: _cancel_close())
 
         dlg(tk.Label(win, text=self.t("theme_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 8), anchor="w"),
+                     font=ui_font(8), anchor="w"),
             bg="bg", fg="fg_secondary").pack(fill="x", padx=16)
         btns = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         btns.pack(fill="x", padx=16, pady=(8, 12))
         dlg(tk.Button(btns, text=self.t("set_save"), command=_apply_close,
                       bg=COLORS["accent"], fg=COLORS["accent_fg"], relief=tk.FLAT, cursor="hand2",
-                      font=(self.ui_family, 9, "bold"), padx=14, pady=4),
+                      font=ui_font(9, "bold"), padx=14, pady=4),
             bg="accent", fg="accent_fg").pack(side=tk.RIGHT)
         dlg(tk.Button(btns, text=self.t("set_cancel"), command=_cancel_close,
                       bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                      font=(self.ui_family, 9), padx=14, pady=4),
+                      font=ui_font(9), padx=14, pady=4),
             bg="btn_bg", fg="fg").pack(side=tk.RIGHT, padx=(0, 8))
 
         # Центрируем галерею над главным окном
@@ -1864,16 +1882,16 @@ class LRed:
         self.source_var = tk.StringVar(value="SoundCloud")
         self.source_combo = ttk.Combobox(top, textvariable=self.source_var,
                                          values=[self.t("src_auto_label")] + [name for name, _, _ in SOURCES],
-                                         width=12, state="readonly", font=(self.ui_family, 10), style="Custom.TCombobox")
+                                         width=12, state="readonly", font=ui_font(10), style="Custom.TCombobox")
         self.source_combo.pack(side=tk.LEFT, padx=(0, 6))
         self.source_combo.bind("<<ComboboxSelected>>", self._on_source_change)
 
         self.limit_label = self._reg(tk.Label(top, text=self.t("limit"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                    font=(self.ui_family, 9)), bg="bg", fg="fg_secondary")
+                                    font=ui_font(9)), bg="bg", fg="fg_secondary")
         self.limit_label.pack(side=tk.LEFT, padx=(4, 2))
         self.limit_var = tk.StringVar(value="15")
         self.limit_entry = self._reg(tk.Entry(top, textvariable=self.limit_var, bg=COLORS["bg_tertiary"],
-                                    fg=COLORS["fg"], insertbackground=COLORS["fg"], font=(self.ui_family, 10),
+                                    fg=COLORS["fg"], insertbackground=COLORS["fg"], font=ui_font(10),
                                     relief=tk.FLAT, highlightthickness=1, highlightcolor=COLORS["accent"],
                                     highlightbackground=COLORS["border"], width=5, justify=tk.CENTER),
                                     bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border")
@@ -1881,13 +1899,13 @@ class LRed:
         self.limit_entry.bind("<Return>", lambda e: self.do_search())
 
         self.meta_label = self._reg(tk.Label(top, text=self.t("meta"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                   font=(self.ui_family, 9)), bg="bg", fg="fg_secondary")
+                                   font=ui_font(9)), bg="bg", fg="fg_secondary")
         self.meta_label.pack(side=tk.LEFT, padx=(8, 2))
         self.meta_source_var = tk.StringVar(value=self.t("meta_auto"))
         meta_values = [self.t("meta_auto"), "Deezer", "iTunes", "MusicBrainz", self.t("meta_off")]
         self.meta_combo = ttk.Combobox(top, textvariable=self.meta_source_var,
                                         values=meta_values, width=12,
-                                        state="readonly", font=(self.ui_family, 9), style="Custom.TCombobox")
+                                        state="readonly", font=ui_font(9), style="Custom.TCombobox")
         self.meta_combo.pack(side=tk.LEFT, padx=(0, 8))
         self.meta_combo.bind("<<ComboboxSelected>>", self._on_meta_source_change)
         saved_meta = self.config.get("metadata", {}).get("source", "auto")
@@ -1898,7 +1916,7 @@ class LRed:
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", self._on_search_change)
         self.search_entry = self._reg(tk.Entry(top, textvariable=self.search_var, bg=COLORS["bg_tertiary"],
-                                     fg=COLORS["fg"], insertbackground=COLORS["fg"], font=(self.ui_family, 11),
+                                     fg=COLORS["fg"], insertbackground=COLORS["fg"], font=ui_font(11),
                                      relief=tk.FLAT, highlightthickness=1, highlightcolor=COLORS["accent"],
                                      highlightbackground=COLORS["border"]),
                                      bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border")
@@ -1979,7 +1997,7 @@ class LRed:
         self._add_tooltip(self.clear_fav_btn, "tooltip_clear")
 
         self.fav_count_label = self._reg(tk.Label(fav_top, text="", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                        font=(self.ui_family, 9)), bg="bg", fg="fg_secondary")
+                                        font=ui_font(9)), bg="bg", fg="fg_secondary")
         self.fav_count_label.pack(side=tk.RIGHT)
 
         fav_list_frame = self._reg(tk.Frame(fav_tab, bg=COLORS["bg_secondary"]), bg="bg_secondary")
@@ -2030,31 +2048,31 @@ class LRed:
 
         self.rec_genre_label = self._reg(tk.Label(rec_top, text=self.t("rec_genre"),
                                                   bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                                  font=(self.ui_family, 9)), bg="bg", fg="fg_secondary")
+                                                  font=ui_font(9)), bg="bg", fg="fg_secondary")
         self.rec_genre_label.pack(side=tk.LEFT, padx=(0, 4))
         self.rec_genre_var = tk.StringVar(value=self._genre_label(self.feed_genre))
         self.rec_genre_box = ttk.Combobox(rec_top, textvariable=self.rec_genre_var,
                                           values=self._genre_values(), state="readonly",
-                                          width=15, font=(self.ui_family, 9),
+                                          width=15, font=ui_font(9),
                                           style="Custom.TCombobox")
         self.rec_genre_box.pack(side=tk.LEFT, padx=(0, 10))
         self.rec_genre_box.bind("<<ComboboxSelected>>", self._on_feed_filter_change)
 
         self.rec_time_label = self._reg(tk.Label(rec_top, text=self.t("rec_time"),
                                                  bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                                 font=(self.ui_family, 9)), bg="bg", fg="fg_secondary")
+                                                 font=ui_font(9)), bg="bg", fg="fg_secondary")
         self.rec_time_label.pack(side=tk.LEFT, padx=(0, 4))
         self.rec_time_var = tk.StringVar(value=self._time_label(self.feed_time))
         self.rec_time_box = ttk.Combobox(rec_top, textvariable=self.rec_time_var,
                                          values=self._time_values(), state="readonly",
-                                         width=10, font=(self.ui_family, 9),
+                                         width=10, font=ui_font(9),
                                          style="Custom.TCombobox")
         self.rec_time_box.pack(side=tk.LEFT, padx=(0, 10))
         self.rec_time_box.bind("<<ComboboxSelected>>", self._on_feed_filter_change)
 
         self.rec_count_label = self._reg(tk.Label(rec_top, text="", bg=COLORS["bg"],
                                                   fg=COLORS["fg_secondary"],
-                                                  font=(self.ui_family, 9)), bg="bg", fg="fg_secondary")
+                                                  font=ui_font(9)), bg="bg", fg="fg_secondary")
         self.rec_count_label.pack(side=tk.RIGHT)
 
         rec_list_frame = self._reg(tk.Frame(rec_tab, bg=COLORS["bg_secondary"]), bg="bg_secondary")
@@ -2124,7 +2142,7 @@ class LRed:
 
         self.pl_count_label = self._reg(tk.Label(pl_top, text="", bg=COLORS["bg"],
                                                  fg=COLORS["fg_secondary"],
-                                                 font=(self.ui_family, 9)), bg="bg", fg="fg_secondary")
+                                                 font=ui_font(9)), bg="bg", fg="fg_secondary")
         self.pl_count_label.pack(side=tk.RIGHT)
 
         pl_body = self._reg(tk.Frame(pl_tab, bg=COLORS["bg"]), bg="bg")
@@ -2185,7 +2203,7 @@ class LRed:
 
         self.pl_tracks_count_label = self._reg(tk.Label(pl_tab, text="", bg=COLORS["bg"],
                                                         fg=COLORS["fg_secondary"],
-                                                        font=(self.ui_family, 9)), bg="bg",
+                                                        font=ui_font(9)), bg="bg",
                                                fg="fg_secondary")
         self.pl_tracks_count_label.pack(fill=tk.X, padx=12, pady=(0, 6))
 
@@ -2220,30 +2238,30 @@ class LRed:
         head = self._reg(tk.Frame(info, bg=COLORS["bg_secondary"]), bg="bg_secondary")
         head.pack(fill=tk.X)
         self.track_label = self._reg(tk.Label(head, text=self.t("nothing_playing"), bg=COLORS["bg_secondary"],
-                                    fg=COLORS["fg"], font=(self.ui_family, 12, "bold"), anchor=tk.W),
+                                    fg=COLORS["fg"], font=ui_font(12, "bold"), anchor=tk.W),
                                     bg="bg_secondary", fg="fg")
         self.track_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.meta_src_label = tk.Label(head, text="", bg=COLORS["bg_tertiary"], fg=COLORS["fg_secondary"],
-                                       font=(self.ui_family, 8, "bold"), padx=8, pady=2)
+                                       font=ui_font(8, "bold"), padx=8, pady=2)
         self.meta_src_label.pack(side=tk.RIGHT)
 
         self.artist_label = self._reg(tk.Label(info, text=self.t("dash"), bg=COLORS["bg_secondary"],
-                                     fg=COLORS["fg_secondary"], font=(self.ui_family, 10), anchor=tk.W),
+                                     fg=COLORS["fg_secondary"], font=ui_font(10), anchor=tk.W),
                                      bg="bg_secondary", fg="fg_secondary")
         self.artist_label.pack(fill=tk.X)
 
         self.meta_album_label = self._reg(tk.Label(info, text="", bg=COLORS["bg_secondary"],
-                                         fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor=tk.W),
+                                         fg=COLORS["fg_secondary"], font=ui_font(9), anchor=tk.W),
                                          bg="bg_secondary", fg="fg_secondary")
         self.meta_album_label.pack(fill=tk.X)
 
         self.meta_genre_label = self._reg(tk.Label(info, text="", bg=COLORS["bg_secondary"],
-                                         fg=COLORS["accent_dz"], font=(self.ui_family, 9, "bold"), anchor=tk.W),
+                                         fg=COLORS["accent_dz"], font=ui_font(9, "bold"), anchor=tk.W),
                                          bg="bg_secondary", fg="accent_dz")
         self.meta_genre_label.pack(fill=tk.X)
 
         self.meta_bio_label = self._reg(tk.Label(info, text="", bg=COLORS["bg_secondary"],
-                                       fg=COLORS["fg_secondary"], font=(self.ui_family, 8),
+                                       fg=COLORS["fg_secondary"], font=ui_font(8),
                                        anchor=tk.W, wraplength=640, justify=tk.LEFT),
                                        bg="bg_secondary", fg="fg_secondary")
         self.meta_bio_label.pack(fill=tk.X)
@@ -2269,7 +2287,7 @@ class LRed:
         prog = self._reg(tk.Frame(right, bg=COLORS["bg"]), bg="bg")
         prog.pack(fill=tk.X)
         self.progress_label = self._reg(tk.Label(prog, text="0:00 / 0:00", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                       font=(self.ui_family, 8), width=12), bg="bg", fg="fg_secondary")
+                                       font=ui_font(8), width=12), bg="bg", fg="fg_secondary")
         self.progress_label.pack(side=tk.LEFT)
         self.progress_bar = ClickableProgressbar(prog, height=10, bg_color=COLORS["progress_bg"],
                                                   fill_color=COLORS["progress_fill"], command=self._on_progress_click,
@@ -2278,7 +2296,7 @@ class LRed:
         self.progress_bar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
         # v1.4.0: текущая глава (кликабельные засечки на баре + подпись справа)
         self.chapter_label = self._reg(tk.Label(prog, text="", bg=COLORS["bg"], fg=COLORS["accent"],
-                                      font=(self.ui_family, 8), anchor=tk.E), bg="bg", fg="accent")
+                                      font=ui_font(8), anchor=tk.E), bg="bg", fg="accent")
         self.chapter_label.pack(side=tk.RIGHT, padx=(6, 0))
         self.progress_bar.bind("<Motion>", self._progress_hover)
         self.progress_bar.bind("<Leave>", self._tooltip_hide)
@@ -2324,7 +2342,7 @@ class LRed:
         self.sleep_btn.pack(side=tk.LEFT, padx=(8, 0))
         self._add_tooltip(self.sleep_btn, "tooltip_sleep")
         self.sleep_label = self._reg(tk.Label(btn_row, text="", bg=COLORS["bg"], fg=COLORS["accent"],
-                                    font=(self.ui_family, 9, "bold")), bg="bg", fg="accent")
+                                    font=ui_font(9, "bold")), bg="bg", fg="accent")
         self.sleep_label.pack(side=tk.LEFT, padx=(4, 0))
         # v1.4.2: одна кнопка «Звук» — отдельное окно с эквалайзером и
         # скоростью/тоном (Nightcore / Slowed+Reverb). Inline-ползунки EQ
@@ -2334,7 +2352,7 @@ class LRed:
         self.speed_btn = self.sound_btn  # совместимость со старыми скриптами/тестами
         self._add_tooltip(self.sound_btn, "tooltip_sound")
         self.speed_label = self._reg(tk.Label(btn_row, text="", bg=COLORS["bg"], fg=COLORS["accent_dz"],
-                                    font=(self.ui_family, 9, "bold")), bg="bg", fg="accent_dz")
+                                    font=ui_font(9, "bold")), bg="bg", fg="accent_dz")
         self.speed_label.pack(side=tk.LEFT, padx=(4, 0))
         self._theme_ui_hooks.append(self._apply_sound_btn)
 
@@ -2365,7 +2383,7 @@ class LRed:
 
 
         self.status_label = self._reg(tk.Label(self.root, text=self.t("ready"), bg=COLORS["bg_secondary"],
-                                     fg=COLORS["fg_secondary"], font=(self.ui_family, 8),
+                                     fg=COLORS["fg_secondary"], font=ui_font(8),
                                      anchor=tk.W, padx=12, pady=4), bg="bg_secondary", fg="fg_secondary")
 
         # ===== ОБОЛОЧКИ ВИДОВ (v1.3.32) =====
@@ -2612,7 +2630,7 @@ class LRed:
             tw.wm_geometry(f"+{x}+{y}")
             tk.Label(tw, text=self.t(getattr(widget, "_tooltip_key", "")),
                      bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
-                     font=(self.ui_family, 9), padx=6, pady=3).pack()
+                     font=ui_font(9), padx=6, pady=3).pack()
             self._tooltip_win = tw
         self._tooltip_after = self.root.after(600, _show)
 
@@ -2638,7 +2656,7 @@ class LRed:
             tw.wm_overrideredirect(True)
             tw.wm_geometry(f"+{x}+{y}")
             tk.Label(tw, text=text, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
-                     font=(self.ui_family, 8), padx=8, pady=4, justify=tk.LEFT).pack()
+                     font=ui_font(8), padx=8, pady=4, justify=tk.LEFT).pack()
             self._tooltip_win = tw
         except Exception as e:
             log_error("Tooltip", e)
@@ -3246,10 +3264,10 @@ class LRed:
         url_var = tk.StringVar()
 
         dlg(tk.Label(win, text=self.t("pl_dlg_url_lbl"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 9), anchor="w"),
+                     font=ui_font(9), anchor="w"),
             bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(14, 2))
         url_entry = dlg(tk.Entry(win, textvariable=url_var, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
-                          insertbackground=COLORS["fg"], font=(self.ui_family, 10), relief=tk.FLAT,
+                          insertbackground=COLORS["fg"], font=ui_font(10), relief=tk.FLAT,
                           highlightthickness=1, highlightcolor=COLORS["accent"],
                           highlightbackground=COLORS["border"]),
                         bg="bg_tertiary", fg="fg", insertbackground="fg",
@@ -3257,12 +3275,12 @@ class LRed:
         url_entry.pack(fill="x", padx=16, ipady=4)
 
         dlg(tk.Label(win, text=self.t("pl_dlg_file_lbl"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 9), anchor="w"),
+                     font=ui_font(9), anchor="w"),
             bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(10, 2))
         frow = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         frow.pack(fill="x", padx=16)
         file_lbl = dlg(tk.Label(frow, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                     font=(self.ui_family, 9), anchor="w"),
+                     font=ui_font(9), anchor="w"),
                      bg="bg", fg="fg")
         file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
@@ -3275,24 +3293,24 @@ class LRed:
                 file_var.set(p)
                 file_lbl.configure(text=os.path.basename(p))
         self._make_fa_btn(frow, self.t("pl_dlg_file_btn"), pick_file,
-                          font=(self.ui_family, 9)).pack(side=tk.RIGHT)
+                          font=ui_font(9)).pack(side=tk.RIGHT)
 
         dlg(tk.Label(win, text=self.t("pl_dlg_text_lbl"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 9), anchor="w"),
+                     font=ui_font(9), anchor="w"),
             bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(10, 2))
         text_box = dlg(tk.Text(win, width=64, height=8, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
-                       insertbackground=COLORS["fg"], font=(self.ui_family, 9), relief=tk.FLAT,
+                       insertbackground=COLORS["fg"], font=ui_font(9), relief=tk.FLAT,
                        highlightthickness=1, highlightcolor=COLORS["accent"],
                        highlightbackground=COLORS["border"], wrap="word"),
                        bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border")
         text_box.pack(fill="x", padx=16)
 
         dlg(tk.Label(win, text=self.t("pl_dlg_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 8), anchor="w", justify=tk.LEFT, wraplength=560),
+                     font=ui_font(8), anchor="w", justify=tk.LEFT, wraplength=560),
             bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(8, 0))
 
         status_lbl = dlg(tk.Label(win, text="", bg=COLORS["bg"], fg=COLORS["accent"],
-                       font=(self.ui_family, 9), anchor="w", wraplength=560),
+                       font=ui_font(9), anchor="w", wraplength=560),
                        bg="bg", fg="accent")
         status_lbl.pack(fill="x", padx=16, pady=(6, 0))
 
@@ -3345,10 +3363,10 @@ class LRed:
             threading.Thread(target=worker, daemon=True).start()
 
         import_btn = self._make_fa_btn(brow, self.t("pl_dlg_import"), do_import,
-                                       font=(self.ui_family, 10), accent=True)
+                                       font=ui_font(10), accent=True)
         import_btn.pack(side=tk.RIGHT)
         self._make_fa_btn(brow, self.t("pl_dlg_cancel"), win.destroy,
-                          font=(self.ui_family, 10)).pack(side=tk.RIGHT, padx=(0, 8))
+                          font=ui_font(10)).pack(side=tk.RIGHT, padx=(0, 8))
 
         # живая тема/локализация у диалога уже подключены через _dialog_themed
         win.update_idletasks()
@@ -4024,10 +4042,10 @@ class LRed:
         win.bind("<Escape>", lambda _e: win.destroy())
 
         dlg(tk.Label(win, text=self.t("sleep_title"), bg=COLORS["bg"], fg=COLORS["fg"],
-                     font=(self.ui_family, 12, "bold"), anchor="w"),
+                     font=ui_font(12, "bold"), anchor="w"),
             bg="bg", fg="fg").pack(fill="x", padx=16, pady=(12, 2))
         dlg(tk.Label(win, text=self.t("sleep_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 9), anchor="w"),
+                     font=ui_font(9), anchor="w"),
             bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(0, 8))
 
         btns = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
@@ -4038,7 +4056,7 @@ class LRed:
                 win.destroy()
             dlg(tk.Button(btns, text=self.t("sleep_min", mins), command=_set,
                           bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                          font=(self.ui_family, 10), padx=10, pady=4),
+                          font=ui_font(10), padx=10, pady=4),
                 bg="btn_bg", fg="fg").pack(side=tk.LEFT, padx=(0, 6))
 
         def _off():
@@ -4048,7 +4066,7 @@ class LRed:
 
         dlg(tk.Button(win, text=self.t("sleep_off"), command=_off,
                       bg=COLORS["btn_bg"], fg=COLORS["fg_secondary"], relief=tk.FLAT, cursor="hand2",
-                      font=(self.ui_family, 9), padx=10, pady=3),
+                      font=ui_font(9), padx=10, pady=3),
             bg="btn_bg", fg="fg_secondary").pack(anchor="w", padx=16, pady=(10, 0))
 
         win.update_idletasks()
@@ -5766,37 +5784,37 @@ class LRed:
         txts = tk.Frame(top, bg=COLORS["bg"])
         txts.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         tk.Label(txts, text=track.get("title", ""), bg=COLORS["bg"], fg=COLORS["fg"],
-                 font=(self.ui_family, 13, "bold"), anchor=tk.W, wraplength=430,
+                 font=ui_font(13, "bold"), anchor=tk.W, wraplength=430,
                  justify=tk.LEFT).pack(fill=tk.X)
         tk.Label(txts, text=track.get("artist", ""), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 10), anchor=tk.W, wraplength=430,
+                 font=ui_font(10), anchor=tk.W, wraplength=430,
                  justify=tk.LEFT).pack(fill=tk.X)
         badge_name = src_badges().get(track.get("source", ""),
                                       (track.get("source", "").upper() or "?",))[0]
         tk.Label(txts, text=badge_name, bg=COLORS["bg_tertiary"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 8, "bold"), padx=8, pady=2).pack(anchor=tk.W, pady=(6, 0))
+                 font=ui_font(8, "bold"), padx=8, pady=2).pack(anchor=tk.W, pady=(6, 0))
 
         fields = tk.Frame(win, bg=COLORS["bg"])
         fields.pack(fill=tk.X, padx=16, pady=(2, 4))
         lbl_album = tk.Label(fields, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                             font=(self.ui_family, 9), anchor=tk.W)
+                             font=ui_font(9), anchor=tk.W)
         lbl_album.pack(fill=tk.X)
         lbl_year = tk.Label(fields, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                            font=(self.ui_family, 9), anchor=tk.W)
+                            font=ui_font(9), anchor=tk.W)
         lbl_year.pack(fill=tk.X)
         lbl_genre = tk.Label(fields, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                             font=(self.ui_family, 9), anchor=tk.W)
+                             font=ui_font(9), anchor=tk.W)
         lbl_genre.pack(fill=tk.X)
         lbl_duration = tk.Label(fields, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                                font=(self.ui_family, 9), anchor=tk.W)
+                                font=ui_font(9), anchor=tk.W)
         lbl_duration.pack(fill=tk.X)
 
         tk.Label(win, text=self.t("info_about"), bg=COLORS["bg"], fg=COLORS["accent"],
-                 font=(self.ui_family, 10, "bold"), anchor=tk.W).pack(fill=tk.X, padx=16, pady=(8, 2))
+                 font=ui_font(10, "bold"), anchor=tk.W).pack(fill=tk.X, padx=16, pady=(8, 2))
         bio_frame = tk.Frame(win, bg=COLORS["bg"])
         bio_frame.pack(fill=tk.X, padx=16)
         bio_text = tk.Text(bio_frame, height=7, wrap=tk.WORD, bg=COLORS["bg_secondary"],
-                           fg=COLORS["fg"], font=(self.ui_family, 9), relief=tk.FLAT,
+                           fg=COLORS["fg"], font=ui_font(9), relief=tk.FLAT,
                            highlightthickness=1, highlightbackground=COLORS["border"],
                            insertbackground=COLORS["fg"])
         bio_sb = ttk.Scrollbar(bio_frame, orient=tk.VERTICAL, command=bio_text.yview,
@@ -5808,17 +5826,17 @@ class LRed:
         bio_text.configure(state=tk.DISABLED)
 
         info_status = tk.Label(win, text=self.t("info_loading"), bg=COLORS["bg"],
-                               fg=COLORS["fg_secondary"], font=(self.ui_family, 8), anchor=tk.W)
+                               fg=COLORS["fg_secondary"], font=ui_font(8), anchor=tk.W)
         info_status.pack(fill=tk.X, padx=16, pady=(4, 0))
 
         btns = tk.Frame(win, bg=COLORS["bg"])
         btns.pack(fill=tk.X, padx=16, pady=12)
         tk.Button(btns, text=self.t("context_play"), command=lambda: self._play_track_ref(track),
                   bg=COLORS["accent"], fg="#ffffff", relief=tk.FLAT, cursor="hand2",
-                  font=(self.ui_family, 9, "bold"), padx=14, pady=4).pack(side=tk.RIGHT)
+                  font=ui_font(9, "bold"), padx=14, pady=4).pack(side=tk.RIGHT)
         tk.Button(btns, text=self.t("info_close"), command=win.destroy,
                   bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                  font=(self.ui_family, 9), padx=14, pady=4).pack(side=tk.RIGHT, padx=(0, 8))
+                  font=ui_font(9), padx=14, pady=4).pack(side=tk.RIGHT, padx=(0, 8))
 
         # Центрируем окно над главным
         win.update_idletasks()
@@ -6004,18 +6022,18 @@ class LRed:
         head = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         head.pack(fill=tk.X, padx=14, pady=(12, 4))
         dlg(tk.Label(head, text=artist, bg=COLORS["bg"], fg=COLORS["fg"],
-                     font=(self.ui_family, 13, "bold"), anchor="w"),
+                     font=ui_font(13, "bold"), anchor="w"),
             bg="bg", fg="fg").pack(side=tk.LEFT, padx=(0, 8))
         badge = src_badges().get(src_key, (src_label.upper(),))
         dlg(tk.Label(head, text=badge[0], bg=COLORS["bg_tertiary"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 8, "bold"), padx=8, pady=2),
+                     font=ui_font(8, "bold"), padx=8, pady=2),
             bg="bg_tertiary", fg="fg_secondary").pack(side=tk.LEFT)
         dlg(tk.Label(head, text=self.t("artist_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 8), anchor="e"),
+                     font=ui_font(8), anchor="e"),
             bg="bg", fg="fg_secondary").pack(side=tk.RIGHT)
 
         count_lbl = dlg(tk.Label(win, text=self.t("artist_loading"), bg=COLORS["bg"],
-                                 fg=COLORS["accent"], font=(self.ui_family, 9), anchor="w"),
+                                 fg=COLORS["accent"], font=ui_font(9), anchor="w"),
                         bg="bg", fg="accent")
         count_lbl.pack(fill=tk.X, padx=14)
 
@@ -6824,14 +6842,14 @@ class LRed:
         self._sound_i18n = []  # (виджет, ключ i18n) — смена языка обновляет тексты
 
         _t = self._reg(tk.Label(panel, text=self.t("sound_title"), bg=COLORS["bg"], fg=COLORS["fg"],
-                           font=(self.ui_family, 12, "bold"), anchor="w"),
+                           font=ui_font(12, "bold"), anchor="w"),
                   bg="bg", fg="fg")
         _t.pack(fill="x", padx=18, pady=(12, 2))
         self._sound_i18n.append((_t, "sound_title"))
 
         # --- Эквалайзер ---
         _t = self._reg(tk.Label(panel, text=self.t("eq_section"), bg=COLORS["bg"], fg=COLORS["accent"],
-                           font=(self.ui_family, 10, "bold"), anchor="w"),
+                           font=ui_font(10, "bold"), anchor="w"),
                   bg="bg", fg="accent")
         _t.pack(fill="x", padx=18, pady=(6, 2))
         self._sound_i18n.append((_t, "eq_section"))
@@ -6841,7 +6859,7 @@ class LRed:
         self.eq_preset_var = tk.StringVar(value=self.t("eq_off"))
         self.eq_preset_combo = ttk.Combobox(panel, textvariable=self.eq_preset_var,
                                             values=self._eq_values(),
-                                            width=14, state="readonly", font=(self.ui_family, 9),
+                                            width=14, state="readonly", font=ui_font(9),
                                             style="Custom.TCombobox")
         self.eq_preset_combo.pack(fill="x", padx=18, pady=(0, 6))
         self.eq_preset_combo.bind("<<ComboboxSelected>>", self._on_eq_preset)
@@ -6863,7 +6881,7 @@ class LRed:
         # НЧ (Bass) — усиление; отдельной строкой частота и ширина
         row = _eqrow()
         _l = self._reg(tk.Label(row, text=self.t("eq_bass"), bg=COLORS["bg"], fg=COLORS["fg"],
-                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+                  font=ui_font(9), width=10, anchor="w"), bg="bg", fg="fg")
         _l.pack(side=tk.LEFT)
         self._sound_i18n.append((_l, "eq_bass"))
         self.eq_bass_var = tk.DoubleVar(value=5)
@@ -6872,24 +6890,24 @@ class LRed:
 
         row = _eqrow()
         _l = self._reg(tk.Label(row, text=self.t("eq_freq_lbl"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg_secondary")
+                  font=ui_font(9), width=10, anchor="w"), bg="bg", fg="fg_secondary")
         _l.pack(side=tk.LEFT)
         self._sound_i18n.append((_l, "eq_freq_lbl"))
         self.eq_bass_freq_var = tk.DoubleVar(value=80)
         self.eq_bass_freq_scale = _eqscale(row, self.eq_bass_freq_var, 20, 500, 10, 110)
         self.eq_bass_freq_scale.pack(side=tk.LEFT, padx=(4, 0))
         self._reg(tk.Label(row, text="Hz", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                  font=(self.ui_family, 8)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(2, 8))
+                  font=ui_font(8)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(2, 8))
         self.eq_bass_w_var = tk.DoubleVar(value=80)
         self.eq_bass_w_scale = _eqscale(row, self.eq_bass_w_var, 10, 300, 10, 110)
         self.eq_bass_w_scale.pack(side=tk.LEFT, padx=(4, 0))
         self._reg(tk.Label(row, text="W", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                  font=(self.ui_family, 8)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(2, 0))
+                  font=ui_font(8)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(2, 0))
 
         # СЧ (Mid)
         row = _eqrow()
         _l = self._reg(tk.Label(row, text=self.t("eq_mid_row"), bg=COLORS["bg"], fg=COLORS["fg"],
-                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+                  font=ui_font(9), width=10, anchor="w"), bg="bg", fg="fg")
         _l.pack(side=tk.LEFT)
         self._sound_i18n.append((_l, "eq_mid_row"))
         self.eq_mid_var = tk.DoubleVar(value=0)
@@ -6899,7 +6917,7 @@ class LRed:
         # ВЧ (Treble)
         row = _eqrow()
         _l = self._reg(tk.Label(row, text=self.t("eq_treble_row"), bg=COLORS["bg"], fg=COLORS["fg"],
-                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+                  font=ui_font(9), width=10, anchor="w"), bg="bg", fg="fg")
         _l.pack(side=tk.LEFT)
         self._sound_i18n.append((_l, "eq_treble_row"))
         self.eq_treble_var = tk.DoubleVar(value=2)
@@ -6911,12 +6929,12 @@ class LRed:
 
         # --- Скорость / Тон (v1.4.0): Nightcore / Slowed+Reverb ---
         _t = self._reg(tk.Label(panel, text=self.t("speed_title"), bg=COLORS["bg"], fg=COLORS["accent"],
-                           font=(self.ui_family, 10, "bold"), anchor="w"),
+                           font=ui_font(10, "bold"), anchor="w"),
                   bg="bg", fg="accent")
         _t.pack(fill="x", padx=18, pady=(0, 2))
         self._sound_i18n.append((_t, "speed_title"))
         self._reg(tk.Label(panel, text="Nightcore / Slowed + Reverb — asetrate + aresample + atempo + aecho",
-                           bg=COLORS["bg"], fg=COLORS["fg_secondary"], font=(self.ui_family, 8), anchor="w"),
+                           bg=COLORS["bg"], fg=COLORS["fg_secondary"], font=ui_font(8), anchor="w"),
                   bg="bg", fg="fg_secondary").pack(fill="x", padx=18, pady=(0, 4))
 
         self.speed_rate_var = tk.DoubleVar(value=float(getattr(self.player, "speed_rate", 1.0)))
@@ -6949,7 +6967,7 @@ class LRed:
 
         row = _eqrow()
         _l = self._reg(tk.Label(row, text=self.t("speed_tempo"), bg=COLORS["bg"], fg=COLORS["fg"],
-                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+                  font=ui_font(9), width=10, anchor="w"), bg="bg", fg="fg")
         _l.pack(side=tk.LEFT)
         self._sound_i18n.append((_l, "speed_tempo"))
         self._reg(tk.Scale(row, from_=0.75, to=1.5, resolution=0.05, orient=tk.HORIZONTAL,
@@ -6962,7 +6980,7 @@ class LRed:
 
         row = _eqrow()
         _l = self._reg(tk.Label(row, text=self.t("speed_pitch"), bg=COLORS["bg"], fg=COLORS["fg"],
-                  font=(self.ui_family, 9), width=10, anchor="w"), bg="bg", fg="fg")
+                  font=ui_font(9), width=10, anchor="w"), bg="bg", fg="fg")
         _l.pack(side=tk.LEFT)
         self._sound_i18n.append((_l, "speed_pitch"))
         self._reg(tk.Scale(row, from_=-6, to=6, resolution=1, orient=tk.HORIZONTAL,
@@ -6976,7 +6994,7 @@ class LRed:
         echo_cb = self._reg(tk.Checkbutton(panel, text=self.t("speed_echo"), variable=self.speed_echo_var,
                           command=_on_param, bg=COLORS["bg"], fg=COLORS["fg"],
                           activebackground=COLORS["bg"], selectcolor=COLORS["bg_tertiary"],
-                          highlightthickness=0, bd=0, font=(self.ui_family, 9)),
+                          highlightthickness=0, bd=0, font=ui_font(9)),
                   bg="bg", fg="fg", activebackground="bg", selectcolor="bg_tertiary")
         echo_cb.pack(fill="x", padx=18, pady=(4, 0))
         self._sound_i18n.append((echo_cb, "speed_echo"))
@@ -7002,7 +7020,7 @@ class LRed:
             _b = self._reg(tk.Button(presets, text=self.t(key_i18n), command=_preset(*args),
                        bg=COLORS["bg_tertiary"], fg=COLORS["fg"], activebackground=COLORS["hover"],
                        activeforeground=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                       font=(self.ui_family, 9), padx=10, pady=4),
+                       font=ui_font(9), padx=10, pady=4),
                 bg="bg_tertiary", fg="fg", activebackground="hover",
                 activeforeground="fg")
             _b.pack(side=tk.LEFT, padx=(0, 6))
@@ -7012,7 +7030,7 @@ class LRed:
                    command=win.withdraw,
                    bg=COLORS["accent"], fg="#FFFFFF",
                    activebackground=COLORS["hover"], relief=tk.FLAT, cursor="hand2",
-                   font=(self.ui_family, 9, "bold"), padx=14, pady=4),
+                   font=ui_font(9, "bold"), padx=14, pady=4),
             bg="accent", fg="fg", activebackground="hover").pack(pady=(12, 12))
 
         self._apply_sound_btn()
@@ -7538,10 +7556,10 @@ class LRed:
         win.bind("<Destroy>", _diag_destroyed)
 
         dlg(tk.Label(win, text=self.t("diag_title"), bg=COLORS["bg"], fg=COLORS["fg"],
-                     font=(self.ui_family, 12, "bold"), anchor="w"),
+                     font=ui_font(12, "bold"), anchor="w"),
             bg="bg", fg="fg").pack(fill="x", padx=14, pady=(12, 2))
         dlg(tk.Label(win, text=self.t("diag_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                     font=(self.ui_family, 8), anchor="w", justify=tk.LEFT),
+                     font=ui_font(8), anchor="w", justify=tk.LEFT),
             bg="bg", fg="fg_secondary").pack(fill="x", padx=14, pady=(0, 6))
 
         body = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
@@ -7550,15 +7568,15 @@ class LRed:
         for key, _url in self.DIAG_PROBES:
             name = SOURCE_LABELS.get(key, key)
             lbl_name = tk.Label(body, text=name, bg=COLORS["bg"], fg=COLORS["fg"],
-                                font=(self.ui_family, 10), anchor="w")
+                                font=ui_font(10), anchor="w")
             lbl_name.pack(fill="x", pady=(6, 0))
             lbl_st = tk.Label(body, text=self.t("diag_run"), bg=COLORS["bg"],
-                              fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor="w")
+                              fg=COLORS["fg_secondary"], font=ui_font(9), anchor="w")
             lbl_st.pack(fill="x")
             rows[key] = lbl_st
 
         summary = dlg(tk.Label(win, text="", bg=COLORS["bg"], fg=COLORS["accent"],
-                               font=(self.ui_family, 9), anchor="w"),
+                               font=ui_font(9), anchor="w"),
                       bg="bg", fg="accent")
         summary.pack(fill="x", padx=14, pady=(8, 10))
 
@@ -7663,14 +7681,14 @@ class LRed:
         side = self._reg(tk.Frame(sh, bg=COLORS["bg"], padx=10, pady=10), bg="bg")
         self.sp_sidebar = side
         self.sp_logo = self._reg(tk.Label(side, text="LRed Music", bg=COLORS["bg"],
-                                          fg=COLORS["fg"], font=(self.ui_family, 13, "bold"),
+                                          fg=COLORS["fg"], font=ui_font(13, "bold"),
                                           anchor="w"), bg="bg", fg="fg")
         self.sp_logo.pack(fill=tk.X, pady=(0, 12))
         self.sp_nav = {}
         for key, _icon, _txt in _NAV_ITEMS:
             btn = tk.Button(side, text=self._nav_label(key), anchor="w",
                             relief=tk.FLAT, bd=0, cursor="hand2",
-                            font=(self.ui_family, 11), padx=10, pady=6,
+                            font=ui_font(11), padx=10, pady=6,
                             activebackground=COLORS["hover"], activeforeground=COLORS["fg"],
                             command=lambda k=key: self._nav_to(k))
             btn.pack(fill=tk.X, pady=1)
@@ -7717,7 +7735,7 @@ class LRed:
         self.nu_queue = qpanel
         self.queue_head = self._reg(tk.Label(qpanel, text=self.t("queue_title"),
                                              bg=COLORS["bg_secondary"], fg=COLORS["fg"],
-                                             font=(self.ui_family, 11, "bold"), anchor="w"),
+                                             font=ui_font(11, "bold"), anchor="w"),
                                     bg="bg_secondary", fg="fg")
         self.queue_head.pack(fill=tk.X, pady=(0, 4))
         self.queue_tree = ttk.Treeview(qpanel, columns=("n", "artist", "title"),
@@ -8140,7 +8158,7 @@ class LRed:
         win = inner
 
         dlg(tk.Label(win, text=self.t("settings_queue"), bg=COLORS["bg"], fg=COLORS["accent"],
-                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 font=ui_font(10, "bold"), anchor="w"),
                  bg="bg", fg="accent").pack(fill="x", padx=16, pady=(14, 4))
 
         var_loop = tk.BooleanVar(value=self.loop_enabled)
@@ -8158,54 +8176,54 @@ class LRed:
             dlg(tk.Checkbutton(win, text=label, variable=var, bg=COLORS["bg"], fg=COLORS["fg"],
                            selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
                            activeforeground=COLORS["fg"], highlightthickness=0,
-                           font=(self.ui_family, 9), anchor="w"),
+                           font=ui_font(9), anchor="w"),
                            bg="bg", fg="fg", selectcolor="bg_tertiary",
                            activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
 
         row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         row.pack(fill="x", padx=16, pady=(4, 6))
         dlg(tk.Label(row, text=self.t("set_fb_limit"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 9)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 6))
+                 font=ui_font(9)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 6))
         var_limit = tk.IntVar(value=self.fallback_limit)
         dlg(tk.Spinbox(row, from_=1, to=10, textvariable=var_limit, width=4,
                    bg=COLORS["bg_tertiary"], fg=COLORS["fg"], buttonbackground=COLORS["bg_tertiary"],
                    insertbackground=COLORS["fg"], relief=tk.FLAT,
-                   font=(self.ui_family, 9)),
+                   font=ui_font(9)),
                    bg="bg_tertiary", fg="fg", buttonbackground="bg_tertiary", insertbackground="fg").pack(side=tk.LEFT)
 
         # ===== Импорт из старой версии (v1.4.11) =====
         dlg(tk.Label(win, text=self.t("set_import_header"), bg=COLORS["bg"], fg=COLORS["accent"],
-                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 font=ui_font(10, "bold"), anchor="w"),
                  bg="bg", fg="accent").pack(fill="x", padx=16, pady=(14, 4))
         import_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         import_row.pack(fill="x", padx=16, pady=(0, 2))
         dlg(tk.Button(import_row, text=self.t("set_import_btn"), command=self._import_legacy_data,
                       bg=COLORS["btn_bg"], fg=COLORS["fg"], activebackground=COLORS["btn_hover"],
                       activeforeground=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                      font=(self.ui_family, 9), padx=10, pady=4),
+                      font=ui_font(9), padx=10, pady=4),
             bg="btn_bg", fg="fg", activebackground="btn_hover",
             activeforeground="fg").pack(side=tk.LEFT)
         dlg(tk.Label(win, text=self.t("set_import_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 8), anchor="w", wraplength=420, justify=tk.LEFT),
+                 font=ui_font(8), anchor="w", wraplength=420, justify=tk.LEFT),
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(0, 4))
 
         # ===== YouTube и 18+ =====
         dlg(tk.Label(win, text=self.t("set_yt_header"), bg=COLORS["bg"], fg=COLORS["accent_yt"],
-                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 font=ui_font(10, "bold"), anchor="w"),
                  bg="bg", fg="accent_yt").pack(fill="x", padx=16, pady=(10, 4))
         var_yt18 = tk.BooleanVar(value=self.yt18_enabled)
         dlg(tk.Checkbutton(win, text=self.t("set_yt18"), variable=var_yt18, bg=COLORS["bg"], fg=COLORS["fg"],
                        selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
                        activeforeground=COLORS["fg"], highlightthickness=0,
-                       font=(self.ui_family, 9), anchor="w"),
+                       font=ui_font(9), anchor="w"),
                        bg="bg", fg="fg", selectcolor="bg_tertiary",
                        activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
         dlg(tk.Label(win, text=self.t("set_yt_cookies"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 9), anchor="w"),
+                 font=ui_font(9), anchor="w"),
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(4, 1))
         var_cookies = tk.StringVar(value=self.yt_cookies)
         dlg(tk.Entry(win, textvariable=var_cookies, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
-                 insertbackground=COLORS["fg"], font=(self.ui_family, 9), relief=tk.FLAT,
+                 insertbackground=COLORS["fg"], font=ui_font(9), relief=tk.FLAT,
                  highlightthickness=1, highlightcolor=COLORS["accent_yt"],
                  highlightbackground=COLORS["border"]),
                  bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border"
@@ -8216,7 +8234,7 @@ class LRed:
                        bg=COLORS["bg"], fg=COLORS["fg"],
                        selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
                        activeforeground=COLORS["fg"], highlightthickness=0,
-                       font=(self.ui_family, 9), anchor="w", wraplength=420,
+                       font=ui_font(9), anchor="w", wraplength=420,
                        justify=tk.LEFT),
                        bg="bg", fg="fg", selectcolor="bg_tertiary",
                        activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
@@ -8230,31 +8248,31 @@ class LRed:
         var_alt = tk.StringVar(value=alt_labels[alt_keys.index(self.yt_alt_backend)]
                                if self.yt_alt_backend in alt_keys else alt_labels[0])
         dlg(tk.Label(win, text=self.t("set_yt_alt"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 9), anchor="w"),
+                 font=ui_font(9), anchor="w"),
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(6, 1))
         dlg(ttk.Combobox(win, textvariable=var_alt, values=list(alt_labels),
-                     state="readonly", font=(self.ui_family, 9),
+                     state="readonly", font=ui_font(9),
                      style="Custom.TCombobox")).pack(fill="x", padx=16, pady=(0, 2))
         dlg(tk.Label(win, text=self.t("set_yt_alt_hint"), bg=COLORS["bg"],
-                 fg=COLORS["fg_secondary"], font=(self.ui_family, 8),
+                 fg=COLORS["fg_secondary"], font=ui_font(8),
                  anchor="w", wraplength=420, justify=tk.LEFT),
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16)
         dlg(tk.Label(win, text=self.t("set_yt_alt_instance"), bg=COLORS["bg"],
-                 fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor="w"),
+                 fg=COLORS["fg_secondary"], font=ui_font(9), anchor="w"),
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(4, 1))
         var_alt_base = tk.StringVar(value=self.yt_alt_base)
         dlg(tk.Entry(win, textvariable=var_alt_base, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
-                 insertbackground=COLORS["fg"], font=(self.ui_family, 9), relief=tk.FLAT,
+                 insertbackground=COLORS["fg"], font=ui_font(9), relief=tk.FLAT,
                  highlightthickness=1, highlightcolor=COLORS["accent_yt"],
                  highlightbackground=COLORS["border"]),
                  bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border"
                  ).pack(fill="x", padx=16, ipady=3)
         dlg(tk.Label(win, text=self.t("set_yt_alt_key"), bg=COLORS["bg"],
-                 fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor="w"),
+                 fg=COLORS["fg_secondary"], font=ui_font(9), anchor="w"),
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(4, 1))
         var_alt_key = tk.StringVar(value=self.yt_alt_key)
         dlg(tk.Entry(win, textvariable=var_alt_key, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
-                 insertbackground=COLORS["fg"], font=(self.ui_family, 9), relief=tk.FLAT,
+                 insertbackground=COLORS["fg"], font=ui_font(9), relief=tk.FLAT,
                  highlightthickness=1, highlightcolor=COLORS["accent_yt"],
                  highlightbackground=COLORS["border"]),
                  bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border"
@@ -8266,7 +8284,7 @@ class LRed:
         # pip'ом (исходники) или runtime-бинарником (portable, v1.4.10).
         ytdlp_ver_lbl = dlg(tk.Label(win, text=self.t("set_ytdlp_ver", "..."),
                              bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                             font=(self.ui_family, 9), anchor="w"),
+                             font=ui_font(9), anchor="w"),
                             bg="bg", fg="fg_secondary")
         ytdlp_ver_lbl.pack(fill="x", padx=16, pady=(6, 1))
 
@@ -8291,7 +8309,7 @@ class LRed:
 
         ytdlp_btn = dlg(tk.Button(win, text=self.t("set_ytdlp_update"),
                         bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                        font=(self.ui_family, 9), padx=10, pady=3),
+                        font=ui_font(9), padx=10, pady=3),
                         bg="btn_bg", fg="fg")
         ytdlp_btn.pack(anchor="w", padx=16, pady=(2, 0))
 
@@ -8399,12 +8417,12 @@ class LRed:
 
         # ===== Last.fm скробблинг (v1.4.6) =====
         dlg(tk.Label(win, text=self.t("lfm_header"), bg=COLORS["bg"], fg=COLORS["accent"],
-                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 font=ui_font(10, "bold"), anchor="w"),
                  bg="bg", fg="accent").pack(fill="x", padx=16, pady=(10, 4))
         var_lfm_en = tk.BooleanVar(value=self._lfm_enabled)
         lfm_status_lbl = dlg(tk.Label(win, text=self._lfm_status_text(),
                              bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                             font=(self.ui_family, 9), anchor="w"),
+                             font=ui_font(9), anchor="w"),
                             bg="bg", fg="fg_secondary")
         lfm_status_lbl.pack(fill="x", padx=16)
 
@@ -8413,7 +8431,7 @@ class LRed:
                            bg=COLORS["bg"], fg=COLORS["fg"],
                            selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
                            activeforeground=COLORS["fg"], highlightthickness=0,
-                           font=(self.ui_family, 9), anchor="w",
+                           font=ui_font(9), anchor="w",
                            command=lambda: self._lfm_set_enabled(bool(var_lfm_en.get()))),
                            bg="bg", fg="fg", selectcolor="bg_tertiary",
                            activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
@@ -8421,12 +8439,12 @@ class LRed:
             lfm_row.pack(fill="x", padx=16, pady=(2, 0))
             lfm_connect_btn = dlg(tk.Button(lfm_row, text=self.t("lfm_connect"),
                             bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                            font=(self.ui_family, 9), padx=10, pady=3),
+                            font=ui_font(9), padx=10, pady=3),
                             bg="btn_bg", fg="fg")
             lfm_connect_btn.pack(side=tk.LEFT)
             lfm_disconnect_btn = dlg(tk.Button(lfm_row, text=self.t("lfm_disconnect"),
                             bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                            font=(self.ui_family, 9), padx=10, pady=3),
+                            font=ui_font(9), padx=10, pady=3),
                             bg="btn_bg", fg="fg")
             lfm_disconnect_btn.pack(side=tk.LEFT, padx=(8, 0))
 
@@ -8494,46 +8512,46 @@ class LRed:
 
         # ===== SoundCloud =====
         dlg(tk.Label(win, text=self.t("set_sc_header"), bg=COLORS["bg"], fg=COLORS["accent_bc"],
-                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 font=ui_font(10, "bold"), anchor="w"),
                  bg="bg", fg="accent_bc").pack(fill="x", padx=16, pady=(10, 4))
         dlg(tk.Label(win, text=self.t("set_sc_cid"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 9), anchor="w"),
+                 font=ui_font(9), anchor="w"),
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(4, 1))
         var_sc_cid = tk.StringVar(value=self.sc_cid_manual)
         dlg(tk.Entry(win, textvariable=var_sc_cid, bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
-                 insertbackground=COLORS["fg"], font=(self.ui_family, 9), relief=tk.FLAT,
+                 insertbackground=COLORS["fg"], font=ui_font(9), relief=tk.FLAT,
                  highlightthickness=1, highlightcolor=COLORS["accent_bc"],
                  highlightbackground=COLORS["border"]),
                  bg="bg_tertiary", fg="fg", insertbackground="fg", highlightbackground="border"
                  ).pack(fill="x", padx=16, ipady=3)
         dlg(tk.Label(win, text=self.t("set_sc_cid_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 8), anchor="w"),
+                 font=ui_font(8), anchor="w"),
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(1, 0))
 
         # ===== Кэш (v1.3.20): лимит реально работает, разбивка, очистка =====
         dlg(tk.Label(win, text=self.t("set_cache_header"), bg=COLORS["bg"], fg=COLORS["accent_hh"],
-                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 font=ui_font(10, "bold"), anchor="w"),
                  bg="bg", fg="accent_hh").pack(fill="x", padx=16, pady=(10, 4))
         cm = get_cache_manager()
         st = cm.stats(force=True)
         cache_info_lbl = dlg(tk.Label(win, text=self.t("set_cache_info", st["audio"], st["covers"], st["lyrics"]),
-                                  bg=COLORS["bg"], fg=COLORS["fg_secondary"], font=(self.ui_family, 9), anchor="w"),
+                                  bg=COLORS["bg"], fg=COLORS["fg_secondary"], font=ui_font(9), anchor="w"),
                              bg="bg", fg="fg_secondary")
         cache_info_lbl.pack(fill="x", padx=16, pady=(0, 2))
         var_cache_limit = tk.IntVar(value=self.cache_limit_mb)
         cache_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         cache_row.pack(fill="x", padx=16, pady=(2, 2))
         dlg(tk.Label(cache_row, text=self.t("set_cache_limit"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 9)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 6))
+                 font=ui_font(9)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 6))
         dlg(tk.Spinbox(cache_row, from_=50, to=5000, increment=50, textvariable=var_cache_limit, width=7,
                    bg=COLORS["bg_tertiary"], fg=COLORS["fg"], buttonbackground=COLORS["bg_tertiary"],
-                   insertbackground=COLORS["fg"], relief=tk.FLAT, font=(self.ui_family, 9)),
+                   insertbackground=COLORS["fg"], relief=tk.FLAT, font=ui_font(9)),
                    bg="bg_tertiary", fg="fg", buttonbackground="bg_tertiary", insertbackground="fg").pack(side=tk.LEFT)
         var_keep_audio = tk.BooleanVar(value=self.keep_audio_on_exit)
         dlg(tk.Checkbutton(win, text=self.t("set_cache_keep"), variable=var_keep_audio, bg=COLORS["bg"], fg=COLORS["fg"],
                        selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
                        activeforeground=COLORS["fg"], highlightthickness=0,
-                       font=(self.ui_family, 9), anchor="w"),
+                       font=ui_font(9), anchor="w"),
                        bg="bg", fg="fg", selectcolor="bg_tertiary",
                        activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
 
@@ -8548,24 +8566,24 @@ class LRed:
 
         dlg(tk.Button(win, text=self.t("set_cache_clear"), command=_clear_cache_click,
                   bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                  font=(self.ui_family, 9), padx=10, pady=3),
+                  font=ui_font(9), padx=10, pady=3),
                   bg="btn_bg", fg="fg").pack(anchor="w", padx=16, pady=(2, 0))
 
         # v1.3.26: самодиагностика — «фичи не работают» превращается в видимый
         # ответ, какой источник жив, а какой недоступен на этой машине
         dlg(tk.Button(win, text=self.t("diag_btn"), command=lambda: self._net_diagnostics(win),
                   bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                  font=(self.ui_family, 9), padx=10, pady=3),
+                  font=ui_font(9), padx=10, pady=3),
                   bg="btn_bg", fg="fg").pack(anchor="w", padx=16, pady=(2, 0))
 
         dlg(tk.Label(win, text=self.t("set_ui"), bg=COLORS["bg"], fg=COLORS["accent"],
-                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 font=ui_font(10, "bold"), anchor="w"),
                  bg="bg", fg="accent").pack(fill="x", padx=16, pady=(10, 4))
         var_icons = tk.BooleanVar(value=self.icon_mode == "emoji")
         dlg(tk.Checkbutton(win, text=self.t("set_icons"), variable=var_icons, bg=COLORS["bg"], fg=COLORS["fg"],
                        selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
                        activeforeground=COLORS["fg"], highlightthickness=0,
-                       font=(self.ui_family, 9), anchor="w"),
+                       font=ui_font(9), anchor="w"),
                        bg="bg", fg="fg", selectcolor="bg_tertiary",
                        activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=2)
 
@@ -8575,16 +8593,52 @@ class LRed:
         layout_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         layout_row.pack(fill="x", padx=16, pady=(4, 0))
         dlg(tk.Label(layout_row, text=self.t("set_layout"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 9)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 8))
+                 font=ui_font(9)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 8))
         self._layout_var.set(self.layout_key)
         for key in INTERFACES:
             dlg(tk.Radiobutton(layout_row, text=self.t(INTERFACES[key]["name_key"]),
                            variable=self._layout_var, value=key,
                            bg=COLORS["bg"], fg=COLORS["fg"], selectcolor=COLORS["bg_tertiary"],
                            activebackground=COLORS["bg"], activeforeground=COLORS["fg"],
-                           highlightthickness=0, font=(self.ui_family, 9)),
+                           highlightthickness=0, font=ui_font(9)),
                            bg="bg", fg="fg", selectcolor="bg_tertiary",
                            activebackground="bg", activeforeground="fg").pack(side=tk.LEFT, padx=(0, 8))
+
+        # v1.4.12: шрифт интерфейса — комбобокс с ЖИВЫМ предпросмотром.
+        # apply_ui_font() переконфигурирует общие именованные шрифты (ui_font) —
+        # Tk сам перерисовывает все виджеты сразу, без рестарта; «Отмена»
+        # возвращает прежний шрифт, «Сохранить» пишет config.ui.font.
+        dlg(tk.Label(win, text=self.t("set_font"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                 font=ui_font(9)), bg="bg", fg="fg_secondary").pack(anchor="w", padx=16, pady=(6, 1))
+        _font_before = str(self.config.get("ui", {}).get("font") or "")
+        _font_labels = [self.t("set_font_auto")] + list_ui_families(self.root)
+        _font_keys = [""] + _font_labels[1:]
+
+        def _font_family_from_lbl(lbl):
+            # подпись в комбобоксе -> семейство для config ("", если «Авто»)
+            return _font_keys[_font_labels.index(lbl)] if lbl in _font_labels else ""
+
+        var_font = tk.StringVar(value=(
+            _font_labels[_font_keys.index(_font_before)]
+            if _font_before in _font_keys else self.t("set_font_auto")))
+        font_cmb = dlg(ttk.Combobox(win, textvariable=var_font, values=_font_labels,
+                     state="readonly", font=ui_font(9),
+                     style="Custom.TCombobox"))
+        font_cmb.pack(fill="x", padx=16, pady=(0, 2))
+        dlg(tk.Label(win, text=self.t("set_font_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                 font=ui_font(8), anchor="w", wraplength=420, justify=tk.LEFT),
+                 bg="bg", fg="fg_secondary").pack(fill="x", padx=16)
+
+        def _font_selected(_e=None):
+            fam = _font_family_from_lbl(var_font.get())
+            if apply_ui_font(fam, self.root):
+                self._ui_set_status(self.t("status_font", var_font.get()))
+            else:
+                # семейство исчезло из системы, пока открыты настройки: откат в авто
+                var_font.set(self.t("set_font_auto"))
+                apply_ui_font("", self.root)
+
+        font_cmb.bind("<<ComboboxSelected>>", _font_selected)
 
         # ===== Тема: свотчи-чипы — живой предпросмотр одним кликом без выпадающих списков =====
         # v1.4.11: тем 14 — один ряд уже не влезает в окно, поэтому чипы
@@ -8592,7 +8646,7 @@ class LRed:
         _theme_rows_frame = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         _theme_rows_frame.pack(fill="x", padx=16, pady=(4, 0))
         dlg(tk.Label(_theme_rows_frame, text=self.t("set_theme"), bg=COLORS["bg"],
-                 fg=COLORS["fg_secondary"], font=(self.ui_family, 9)),
+                 fg=COLORS["fg_secondary"], font=ui_font(9)),
                  bg="bg", fg="fg_secondary").pack(anchor="w")
         _theme_before_dialog = self.theme_key
         chips = {}
@@ -8623,7 +8677,7 @@ class LRed:
 
         theme_name_lbl = dlg(tk.Label(win, text=self._theme_name(self.theme_key),
                                       bg=COLORS["bg"], fg=COLORS["fg"],
-                                      font=(self.ui_family, 9, "bold"), anchor="w"),
+                                      font=ui_font(9, "bold"), anchor="w"),
                              bg="bg", fg="fg")
         theme_name_lbl.pack(anchor="w", padx=16, pady=(2, 0))
 
@@ -8704,6 +8758,10 @@ class LRed:
             self.config.setdefault("ui", {})["layout"] = self.layout_key
             # Тема: сохраняем выбранную (предпросмотр уже применён на лету)
             self.config.setdefault("ui", {})["theme"] = self.theme_key
+            # Шрифт (v1.4.12): предпросмотр уже применил семейство живьём —
+            # здесь только пишем его в конфиг; «Авто» — None (подбор при старте)
+            _font_choice = _font_family_from_lbl(var_font.get())
+            self.config.setdefault("ui", {})["font"] = _font_choice or None
             self.config.setdefault("soundcloud", {})["client_id"] = var_sc_cid.get().strip() or None
             # Кэш (v1.3.20): лимит и персистентность аудио между запусками
             try:
@@ -8725,7 +8783,7 @@ class LRed:
             log_info(f"[SETTINGS] loop={self.loop_enabled} repeat={self.repeat_one} rec={self.recommend_on_end} "
                      f"fb={self.fallback_enabled} as={self.auto_source} limit={self.fallback_limit} shuffle={self.shuffle_mode} "
                      f"resume={self.resume_enabled} icons={self.icon_mode} "
-                     f"theme={self.theme_key} "
+                     f"theme={self.theme_key} font={_font_choice or 'auto'} "
                      f"yt18={self.yt18_enabled} cookies={'да' if self.yt_cookies else 'нет'} "
                      f"cache={self.cache_limit_mb}MB keep_audio={self.keep_audio_on_exit}")
             top.destroy()
@@ -8735,15 +8793,19 @@ class LRed:
             if self.theme_key != _theme_before_dialog:
                 self._set_theme(_theme_before_dialog, save=False)
             self._layout_var.set(self.layout_key)  # и режим интерфейса (v1.3.31)
+            # и шрифт (v1.4.12): предпросмотр красил живьём — откатываем
+            if _font_family_from_lbl(var_font.get()) != _font_before:
+                if not apply_ui_font(_font_before, self.root):
+                    apply_ui_font("", self.root)  # прежнее исчезло из системы — авто
             top.destroy()
 
         dlg(tk.Button(btns, text=self.t("set_save"), command=_save,
                   bg=COLORS["accent"], fg=COLORS["accent_fg"], relief=tk.FLAT, cursor="hand2",
-                  font=(self.ui_family, 9, "bold"), padx=14, pady=4),
+                  font=ui_font(9, "bold"), padx=14, pady=4),
                   bg="accent", fg="accent_fg").pack(side=tk.RIGHT)
         dlg(tk.Button(btns, text=self.t("set_cancel"), command=_cancel,
                   bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                  font=(self.ui_family, 9), padx=14, pady=4),
+                  font=ui_font(9), padx=14, pady=4),
                   bg="btn_bg", fg="fg").pack(side=tk.RIGHT, padx=(0, 8))
 
         # Центрируем окно настроек над главным окном; высота кэпится экраном —

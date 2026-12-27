@@ -26,7 +26,7 @@ import tkinter as tk
 from utils import load_config, save_config, log_info, log_error
 from themes import THEMES, THEME_ORDER, apply_theme, is_valid_theme, COLORS
 from cache_manager import cache_manager
-from icons import load_font, ui_family
+from icons import load_font, ui_family, ui_font
 
 # Версия в подвале мастера: подставляется вызывающей стороной (main.py знает
 # свой VERSION). Константа-дефолт осталась для прямого запуска wizard.py —
@@ -175,15 +175,15 @@ class SetupWizard:
         side.pack_propagate(False)
 
         self.side_note = self._dereg(tk.Label(side, text="♪", bg=COLORS["bg_secondary"],
-                                      fg=COLORS["accent"], font=(self.ui_family, 30, "bold")),
+                                      fg=COLORS["accent"], font=ui_font(30, "bold")),
                                      bg="bg_secondary", fg="accent")
         self.side_note.pack(anchor="w")
         self.side_app = self._dereg(tk.Label(side, text=self.L("app"), bg=COLORS["bg_secondary"],
-                                     fg=COLORS["fg"], font=(self.ui_family, 13, "bold")),
+                                     fg=COLORS["fg"], font=ui_font(13, "bold")),
                                     bg="bg_secondary", fg="fg")
         self.side_app.pack(anchor="w")
         self.side_sub = self._dereg(tk.Label(side, text=self.L("subtitle"), bg=COLORS["bg_secondary"],
-                                     fg=COLORS["fg_secondary"], font=(self.ui_family, 8)),
+                                     fg=COLORS["fg_secondary"], font=ui_font(8)),
                                     bg="bg_secondary", fg="fg_secondary")
         self.side_sub.pack(anchor="w", pady=(0, 10))
         self._dereg(tk.Frame(side, bg=COLORS["border"], height=1), bg="border").pack(fill="x", pady=(0, 12))
@@ -194,18 +194,18 @@ class SetupWizard:
             row = self._dereg(tk.Frame(side, bg=COLORS["bg_secondary"]), bg="bg_secondary")
             row.pack(fill="x", pady=6)
             num = self._dereg(tk.Label(row, text=str(i + 1), width=2, bg=COLORS["bg_secondary"],
-                               fg=COLORS["fg_secondary"], font=(self.ui_family, 11, "bold")),
+                               fg=COLORS["fg_secondary"], font=ui_font(11, "bold")),
                               bg="bg_secondary", fg="fg_secondary")
             num.pack(side=tk.LEFT, padx=(0, 8))
             lbl = self._dereg(tk.Label(row, text=ru if self.lang == "ru" else en,
                                bg=COLORS["bg_secondary"], fg=COLORS["fg_secondary"],
-                               font=(self.ui_family, 10)),
+                               font=ui_font(10)),
                               bg="bg_secondary", fg="fg_secondary")
             lbl.pack(side=tk.LEFT)
             self.step_rows.append((num, lbl))
 
         self.side_ver = self._dereg(tk.Label(side, text=f"v{self._app_version or WIZ_VERSION}", bg=COLORS["bg_secondary"],
-                                     fg=COLORS["fg_secondary"], font=(self.ui_family, 8)),
+                                     fg=COLORS["fg_secondary"], font=ui_font(8)),
                                     bg="bg_secondary", fg="fg_secondary")
         self.side_ver.pack(side=tk.BOTTOM, anchor="w")
 
@@ -215,18 +215,18 @@ class SetupWizard:
         bottom = self._dereg(tk.Frame(r, pady=10, padx=16), bg="bg")
         bottom.pack(side=tk.BOTTOM, fill=tk.X)
         self.step_lbl = self._dereg(tk.Label(bottom, text="", bg=COLORS["bg"],
-                                    fg=COLORS["fg_secondary"], font=(self.ui_family, 9)),
+                                    fg=COLORS["fg_secondary"], font=ui_font(9)),
                                     bg="bg", fg="fg_secondary")
         self.step_lbl.pack(side=tk.LEFT)
         self.btn_cancel = self._dereg(tk.Button(bottom, command=self._cancel, cursor="hand2",
-                                     relief=tk.FLAT, padx=12, pady=4, font=(self.ui_family, 9)),
+                                     relief=tk.FLAT, padx=12, pady=4, font=ui_font(9)),
                                       bg="btn_bg", fg="fg")
         self.btn_back = self._dereg(tk.Button(bottom, command=self._back, cursor="hand2",
-                                    relief=tk.FLAT, padx=12, pady=4, font=(self.ui_family, 9)),
+                                    relief=tk.FLAT, padx=12, pady=4, font=ui_font(9)),
                                     bg="btn_bg", fg="fg")
         self.btn_next = self._dereg(tk.Button(bottom, command=self._next, cursor="hand2",
                                     relief=tk.FLAT, padx=14, pady=4,
-                                    font=(self.ui_family, 9, "bold")),
+                                    font=ui_font(9, "bold")),
                                     bg="accent", fg="accent_fg")
         self.btn_cancel.pack(side=tk.RIGHT)
         self.btn_next.pack(side=tk.RIGHT, padx=(10, 0))
@@ -266,11 +266,11 @@ class SetupWizard:
     def _build_step_theme(self):
         f = self._dereg(tk.Frame(self.content), bg="bg")
         head = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                            font=(self.ui_family, 13, "bold"), anchor="w"),
+                            font=ui_font(13, "bold"), anchor="w"),
                            bg="bg", fg="fg")
         head.pack(anchor="w", pady=(0, 2))
         hint = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                            font=(self.ui_family, 9), anchor="w", justify="left"),
+                            font=ui_font(9), anchor="w", justify="left"),
                            bg="bg", fg="fg_secondary")
         hint.pack(anchor="w", pady=(0, 10))
         self._t1_head, self._t1_hint = head, hint
@@ -295,7 +295,7 @@ class SetupWizard:
             top = tk.Frame(card, bg=pal["bg"])
             top.pack(fill="x", padx=6, pady=(6, 0))
             tk.Label(top, text="Aa ♪", bg=pal["bg"], fg=pal["fg"],
-                     font=(self.ui_family, 10, "bold")).pack(side=tk.LEFT)
+                     font=ui_font(10, "bold")).pack(side=tk.LEFT)
             badges = tk.Frame(top, bg=pal["bg"])
             badges.pack(side=tk.RIGHT)
             for color in (pal["accent_dz"], pal["accent_bc"], pal["accent_it"]):
@@ -305,7 +305,7 @@ class SetupWizard:
             pb.pack_propagate(False)
             tk.Frame(pb, bg=pal["progress_fill"], width=72, height=6).pack(side=tk.LEFT)
             nm = tk.Label(card, text=self._theme_label(key), bg=pal["bg"], fg=pal["fg_secondary"],
-                          font=(self.ui_family, 8))
+                          font=ui_font(8))
             nm.pack(side=tk.BOTTOM, anchor="w", padx=6, pady=(0, 4))
             self._theme_name_labels[key] = nm
             self._theme_cards[key] = card
@@ -379,11 +379,11 @@ class SetupWizard:
     def _build_step_lang(self):
         f = self._dereg(tk.Frame(self.content), bg="bg")
         head = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                            font=(self.ui_family, 13, "bold"), anchor="w"),
+                            font=ui_font(13, "bold"), anchor="w"),
                            bg="bg", fg="fg")
         head.pack(anchor="w", pady=(0, 2))
         hint = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                            font=(self.ui_family, 9), anchor="w", justify="left"),
+                            font=ui_font(9), anchor="w", justify="left"),
                            bg="bg", fg="fg_secondary")
         hint.pack(anchor="w", pady=(0, 14))
         self._t2_head, self._t2_hint = head, hint
@@ -402,10 +402,10 @@ class SetupWizard:
             card.pack_propagate(False)
             tk.Label(card, text=flag, bg=COLORS["bg_secondary"], font=self.flag_font).pack(pady=(16, 2))
             nm = tk.Label(card, text=name, bg=COLORS["bg_secondary"], fg=COLORS["fg"],
-                          font=(self.ui_family, 12, "bold"))
+                          font=ui_font(12, "bold"))
             nm.pack()
             sb = tk.Label(card, text=self.L(sub), bg=COLORS["bg_secondary"],
-                          fg=COLORS["fg_secondary"], font=(self.ui_family, 8))
+                          fg=COLORS["fg_secondary"], font=ui_font(8))
             sb.pack(pady=(2, 0))
             self._lang_cards[key] = (card, nm, sb)
             card.bind("<Button-1>", self._lang_click(key))
@@ -454,7 +454,7 @@ class SetupWizard:
     def _build_step_extra(self):
         f = self._dereg(tk.Frame(self.content), bg="bg")
         self._t3_head = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                                    font=(self.ui_family, 13, "bold"), anchor="w"),
+                                    font=ui_font(13, "bold"), anchor="w"),
                                     bg="bg", fg="fg")
         self._t3_head.pack(anchor="w", pady=(0, 12))
 
@@ -463,7 +463,7 @@ class SetupWizard:
                                      bg=COLORS["bg"], fg=COLORS["fg"],
                                      selectcolor=COLORS["bg_tertiary"],
                                      activebackground=COLORS["bg"], activeforeground=COLORS["fg"],
-                                     highlightthickness=0, font=(self.ui_family, 10)),
+                                     highlightthickness=0, font=ui_font(10)),
                                      bg="bg", fg="fg", selectcolor="bg_tertiary",
                                      activebackground="bg", activeforeground="fg")
         self.chk_icons.pack(fill="x", pady=3)
@@ -471,7 +471,7 @@ class SetupWizard:
         crow = self._dereg(tk.Frame(f), bg="bg")
         crow.pack(fill="x", pady=(8, 3))
         self._t3_cache = self._dereg(tk.Label(crow, text="", bg=COLORS["bg"], fg=COLORS["fg"],
-                                     font=(self.ui_family, 10)),
+                                     font=ui_font(10)),
                                      bg="bg", fg="fg")
         self._t3_cache.pack(side=tk.LEFT, padx=(0, 8))
         self.var_cache = tk.IntVar(value=self.cache_limit)
@@ -479,7 +479,7 @@ class SetupWizard:
                                     textvariable=self.var_cache, width=7, relief=tk.FLAT,
                                     bg=COLORS["bg_tertiary"], fg=COLORS["fg"],
                                     buttonbackground=COLORS["bg_tertiary"],
-                                    insertbackground=COLORS["fg"], font=(self.ui_family, 10)),
+                                    insertbackground=COLORS["fg"], font=ui_font(10)),
                                     bg="bg_tertiary", fg="fg",
                                     buttonbackground="bg_tertiary", insertbackground="fg")
         self.sp_cache.pack(side=tk.LEFT, ipady=3)
@@ -489,19 +489,19 @@ class SetupWizard:
                                     bg=COLORS["bg"], fg=COLORS["fg"],
                                     selectcolor=COLORS["bg_tertiary"],
                                     activebackground=COLORS["bg"], activeforeground=COLORS["fg"],
-                                    highlightthickness=0, font=(self.ui_family, 10), justify="left"),
+                                    highlightthickness=0, font=ui_font(10), justify="left"),
                                     bg="bg", fg="fg", selectcolor="bg_tertiary",
                                     activebackground="bg", activeforeground="fg")
         self.chk_keep.pack(fill="x", pady=(6, 3))
 
         # v1.4.12: строка итога — на последнем шаге видно, что сохранится
         self._t3_summary = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                     font=(self.ui_family, 10), anchor="w", justify="left"),
+                                     font=ui_font(10), anchor="w", justify="left"),
                                      bg="bg", fg="fg_secondary")
         self._t3_summary.pack(anchor="w", pady=(10, 0))
 
         self._t3_note = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                                    font=(self.ui_family, 9), anchor="w", justify="left"),
+                                    font=ui_font(9), anchor="w", justify="left"),
                                     bg="bg", fg="fg_secondary")
         self._t3_note.pack(anchor="w", pady=(16, 0))
         return f

@@ -19,6 +19,7 @@
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from utils import log_error
 
 # TTL кэша ленты в секундах (перевход на вкладку не дёргает сеть)
@@ -33,6 +34,127 @@ TRENDING_FETCH = 24
 UNDERGROUND_FETCH = 8
 # v1.3.34: ширина параллельного сбора (семена + тренды + андиграунд)
 FEED_POOL = 6
+
+# ----------------------------------------------------------------------
+# Реестр жанров ленты (v1.4.11 — запрос пользователя: «у рекомендаций
+# слишком мало жанров (существует breakcore, dreamcore, hardtekk,
+# hardbass, phonk и кучи других)»).
+#
+# Каждый жанр знает СВОИ маршруты — все значения проверены живыми
+# запросами (декабрь 2026), ничего выдуманного в списке нет:
+#   audius   — значение enum трендов Audius /v1/tracks/trending?genre=...
+#              (проверено живьём: 56 строк отдают треки, остальные пусто);
+#   hearthis — слаг категории HearThis /feed/?type=popular&category=...
+#              (73 категории площадки; там живут breakcore/hardcore/
+#              psytrance/IDM, которых нет в enum Audius; слаг «raggae» —
+#              так в их API, это не опечатка на нашей стороне);
+#   keyword  — слово-спасение для поиска Audius: включается ТОЛЬКО
+#              когда основные маршруты жанра не дали ни одного трека
+#              (так живут hardtekk/hardbass/dreamcore/nightcore/speedcore/
+#              frenchcore — это теги и заголовки, а не enum ни у кого;
+#              живая проба: поиск Audius по каждому слову отдаёт треки).
+#
+# Формат: (значение-в-конфиге, ru-подпись, audius, hearthis, keyword).
+# Значения старых конфигов не менялись — совместимость полная; неизвестное
+# значение из конфига трактуется как audius-жанр (прежнее поведение).
+# ----------------------------------------------------------------------
+FEED_GENRES = (
+    # электроника: дом / техно / транс
+    ("Electronic", "Электронная", "Electronic", None, None),
+    ("House", "Хаус", "House", None, None),
+    ("Deep House", "Дип-хаус", "Deep House", None, None),
+    ("Tech House", "Тех-хаус", "Tech House", None, None),
+    ("Progressive House", "Прогрессив-хаус", "Progressive House", None, None),
+    ("Tropical House", "Тропикал-хаус", "Tropical House", None, None),
+    ("Future House", "Фьюче-хаус", "Future House", None, None),
+    ("Melodic House & Techno", "Мелодик-хаус и техно", None, "melodichouse", "melodic techno"),
+    ("Techno", "Техно", "Techno", "techno", None),
+    ("Hard Techno", "Хард-техно", "Hard Techno", None, None),
+    ("Hardstyle", "Хардстайл", "Hardstyle", "hardstyle", None),
+    ("Hardcore", "Хардкор", None, "hardcore", "hardcore"),
+    ("Trance", "Транс", "Trance", None, None),
+    ("Psytrance", "Псай-транс", None, "psytrance", "psytrance"),
+    ("Uptempo", "Аптемпо", "Uptempo", None, None),
+    ("Eurodance", "Евродэнс", "Eurodance", None, None),
+    ("Disco", "Диско", "Disco", "disco", None),
+    ("Dance", "Танцевальная", "Dance", "dance", None),
+    ("EDM", "ЭДМ", None, "edm", "edm"),
+    # жёсткая нишевая электроника — прямые запросы пользователя v1.4.11
+    ("Hardtekk", "Хардтек", None, None, "hardtekk"),
+    ("Hardbass", "Хардбасс", None, None, "hardbass"),
+    ("Frenchcore", "Френчкор", None, None, "frenchcore"),
+    ("Speedcore", "Спидкор", None, None, "speedcore"),
+    ("Nightcore", "Найткор", None, None, "nightcore"),
+    ("Breakcore", "Брейккор", None, "breakcore", "breakcore"),
+    ("Dreamcore", "Дримкор", None, None, "dreamcore"),
+    # бас / брейки / даб
+    ("Drum & Bass", "Драм-н-бейс", "Drum & Bass", "drumandbass", None),
+    ("Jungle", "Джангл", "Jungle", "jungle", None),
+    ("Breakbeat", "Брейкбит", None, "breakbeat", "breakbeat"),
+    ("Dubstep", "Дабстеп", "Dubstep", "dubstep", None),
+    ("Jersey Club", "Джерси-клаб", "Jersey Club", None, None),
+    ("Moombahton", "Мумбатон", "Moombahton", None, None),
+    ("Footwork", "Футворк", "Footwork", None, None),
+    ("Bass", "Бас", "Bass", "bass", None),
+    ("Future Bass", "Фьюче-бас", "Future Bass", "futurebass", None),
+    ("Glitch Hop", "Глитч-хоп", "Glitch Hop", None, None),
+    ("Dub", "Даб", None, "dub", "dub"),
+    ("Dub Techno", "Даб-техно", None, "dubtechno", "dub techno"),
+    ("Garage", "Гэридж", None, "garage", "garage"),
+    ("IDM", "IDM", None, "idm", "idm"),
+    # чилл / эстетика
+    ("Ambient", "Эмбиент", "Ambient", "ambient", None),
+    ("Chillout", "Чилаут", None, "chillout", "chillout"),
+    ("Downtempo", "Даунтемпо", "Downtempo", "downtempo", None),
+    ("Lo-Fi", "Лоу-фай", "Lo-Fi", "lofi", None),
+    ("Synthwave", "Синтвейв", "Synthwave", None, None),
+    ("Vaporwave", "Вейпорвейв", "Vaporwave", None, None),
+    ("Hyperpop", "Хайперпоп", "Hyperpop", None, None),
+    ("Phonk", "Фонк", "Phonk", None, None),
+    ("Electro", "Электро", "Electro", "electro", None),
+    ("Industrial", "Индастриал", None, "industrial", "industrial"),
+    ("Experimental", "Экспериментальная", "Experimental", "experimental", None),
+    # хип-хоп / урбан
+    ("Hip-Hop/Rap", "Хип-хоп", "Hip-Hop/Rap", "hiphop", None),
+    ("Trap", "Трэп", "Trap", "trap", None),
+    ("Dancehall", "Дэнсхолл", "Dancehall", "dancehall", None),
+    ("Reggaeton", "Реггетон", "Reggaeton", None, None),
+    ("Reggae", "Регги", "Reggae", "raggae", None),
+    ("R&B/Soul", "РнБ/Соул", "R&B/Soul", "rnb", None),
+    ("Funk", "Фанк", "Funk", "funk", None),
+    # рок / метал
+    ("Rock", "Рок", "Rock", "rock", None),
+    ("Metal", "Метал", "Metal", None, None),
+    ("Heavy Metal", "Хеви-метал", None, "heavymetal", "heavy metal"),
+    ("Punk", "Панк", "Punk", "punk", None),
+    ("Emo", "Эмо", "Emo", None, None),
+    ("Alternative", "Альтернатива", "Alternative", None, None),
+    ("Indie", "Инди", "Indie", "indie", None),
+    # прочее
+    ("Pop", "Поп", "Pop", "pop", None),
+    ("Jazz", "Джаз", "Jazz", "jazz", None),
+    ("Blues", "Блюз", "Blues", "blues", None),
+    ("Classical", "Классика", "Classical", "classical", None),
+    ("Orchestral", "Оркестровая", None, "orchestral", "orchestral"),
+    ("Acoustic", "Акустика", "Acoustic", "acoustic", None),
+    ("Instrumental", "Инструментал", None, "instrumental", "instrumental"),
+    ("Singer/Songwriter", "Авторская", None, "songwriter", "singer songwriter"),
+    ("Folk", "Фолк", "Folk", "folk", None),
+    ("Country", "Кантри", "Country", "country", None),
+    ("World", "Этника", "World", "world", None),
+    ("Latin", "Латина", "Latin", None, None),
+    ("Soundtrack", "Саундтрек", "Soundtrack", "soundtrack", None),
+)
+
+# Быстрая мапка значение -> (audius, hearthis, keyword)
+FEED_GENRE_MAP = {v: (a, h, k) for v, _ru, a, h, k in FEED_GENRES}
+
+
+def genre_routes(value):
+    """Маршруты жанра по значению из конфига. Неизвестное значение —
+    честная деградация к прежнему поведению (это audius-жанр), чтобы
+    конфиги будущих версий не ломали старый плеер и наоборот."""
+    return FEED_GENRE_MAP.get(value, (value or None, None, None))
 
 
 class RecommendationsFeed:
@@ -141,16 +263,21 @@ class RecommendationsFeed:
         # (семена в исходном порядке -> тренды -> андиграунд) сохраняется
         # при слиянии уже готовых результатов.
         seeds_list = list((seeds or [])[:MAX_SEEDS])
-        trend_err = under_err = chart_err = None
-        trend_tracks = under_tracks = chart_tracks = []
+        trend_err = under_err = chart_err = ht_err = None
+        trend_tracks = under_tracks = chart_tracks = ht_tracks = []
         with ThreadPoolExecutor(max_workers=FEED_POOL) as ex:
             seed_futs = [(s, ex.submit(self._seed_candidates, s)) for s in seeds_list]
             trend_fut = ex.submit(self._safe_trending, genre, time_range) \
                 if self.au_api else None
-            under_fut = ex.submit(self._safe_underground) if self.au_api else None
+            under_fut = ex.submit(self._safe_underground) \
+                if (self.au_api and not genre) else None
             # v1.4.11: чарт Deezer параллельно с трендами Audius — лента
             # перестаёт быть зацикленной на одном сервисе
             chart_fut = ex.submit(self._safe_chart) if self.dz_api else None
+            # v1.4.11: жанровая категория HearThis (breakcore/hardcore/
+            # psytrance/IDM... — жанры, которых нет в enum трендов Audius)
+            ht_fut = ex.submit(self._safe_category, genre) \
+                if (self.hh_api and genre) else None
 
             for seed, fut in seed_futs:
                 try:
@@ -171,6 +298,8 @@ class RecommendationsFeed:
                 under_tracks, under_err = under_fut.result()
             if chart_fut is not None:
                 chart_tracks, chart_err = chart_fut.result()
+            if ht_fut is not None:
+                ht_tracks, ht_err = ht_fut.result()
 
         if trend_err:
             self.last_errors.append(trend_err)
@@ -178,23 +307,48 @@ class RecommendationsFeed:
             self.last_errors.append(under_err)
         if chart_err:
             self.last_errors.append(chart_err)
+        if ht_err:
+            self.last_errors.append(ht_err)
 
-        # 2) Тренды Audius + чарт Deezer (v1.4.11: мировые хиты вперемешку
-        # с трендами — лента разнообразнее), потом андиграунд
-        for a, b in zip(trend_tracks, chart_tracks):
-            push([a], ("trend", ""))
-            push([b], ("chart", ""))
-        push(trend_tracks, ("trend", ""))
-        push(chart_tracks, ("chart", ""))
-        # 3) Андиграунд — добор свежих имён
-        push(under_tracks, ("underground", ""))
+        # v1.4.11: ниша без enum — если основные маршруты жанра не дали ни
+        # одного трека (hardtekk/hardbass/dreamcore/nightcore живут тегами,
+        # а не enum), ищем жанр по ключевому слову на Audius. ОДИН допзапрос,
+        # и только когда иначе лента жанра была бы пуста.
+        kw_tracks = []
+        if genre and not trend_tracks and not ht_tracks:
+            kw = genre_routes(genre)[2]
+            if kw and self.au_api:
+                try:
+                    kw_tracks = self.au_api.search(kw, limit=TRENDING_FETCH) or []
+                except Exception as e:
+                    log_error("Лента: жанровый поиск", e)
+
+        # 2) Жанровый блок: тренды Audius + категория HearThis + чарт Deezer
+        # (v1.4.11: вперемешку — лента разнообразнее). При ВЫБРАННОМ жанре
+        # глобальный чарт и андиграунд не примешиваются: человек попросил
+        # жанр, а не мировые хиты — они остаются для «Все жанры».
+        for row in zip_longest(trend_tracks, ht_tracks, chart_tracks):
+            for t, key in zip(row, ("trend", "htcat", "chart")):
+                if t is not None:
+                    push([t], (key, ""))
+        push(kw_tracks, ("genre", genre))
+        if not genre:
+            # 3) Андиграунд — добор свежих имён (только «Все жанры»)
+            push(under_tracks, ("underground", ""))
 
         return feed
 
     def _safe_trending(self, genre, time_range):
-        """Тренды Audius без исключений (для пула потоков): (треки, ошибка)."""
+        """Тренды Audius без исключений (для пула потоков): (треки, ошибка).
+
+        v1.4.11: жанр сначала проходит через реестр FEED_GENRES — у жанра
+        может не быть audius-маршрута (Breakcore живёт категорией HearThis,
+        Hardtekk — поиском по ключевому слову), тогда тренды не запрашиваются."""
         try:
-            return self.au_api.trending(genre=genre, time_range=time_range,
+            aud = genre_routes(genre)[0] if genre else None
+            if genre and not aud:
+                return [], None
+            return self.au_api.trending(genre=aud, time_range=time_range,
                                         limit=TRENDING_FETCH), None
         except Exception as e:
             log_error("Лента: тренды Audius", e)
@@ -207,6 +361,20 @@ class RecommendationsFeed:
         except Exception as e:
             log_error("Лента: андиграунд Audius", e)
             return [], "audius underground"
+
+    def _safe_category(self, genre):
+        """Категория HearThis без исключений (для пула потоков): (треки, ошибка).
+
+        v1.4.11: слаг категории берётся из реестра жанров; жанр без
+        hearthis-маршрута не порождает запроса."""
+        try:
+            slug = genre_routes(genre)[1] if genre else None
+            if not slug:
+                return [], None
+            return self.hh_api.category_feed(slug, limit=TRENDING_FETCH), None
+        except Exception as e:
+            log_error("Лента: категория HearThis", e)
+            return [], "hearthis category"
 
     def _safe_chart(self):
         """Чарт Deezer без исключений (для пула потоков): (треки, ошибка)."""

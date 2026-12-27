@@ -19,7 +19,7 @@ def check(name, cond, extra=""):
     print(("PASS " if cond else "FAIL ") + name + (f" | {extra}" if extra and not cond else ""))
 
 # 1. Полнота палитр
-check("9 тем в реестре", len(TH.THEMES) == 9, str(list(TH.THEMES.keys())))
+check("14 тем в реестре (9 классических + 5 новогодних v1.4.11)", len(TH.THEMES) == 14, str(list(TH.THEMES.keys())))
 check("THEME_ORDER совпадает с THEMES", set(TH.THEME_ORDER) == set(TH.THEMES.keys()))
 check("THEME_ORDER без дублей", len(TH.THEME_ORDER) == len(set(TH.THEME_ORDER)))
 for key, pal in TH.THEMES.items():
@@ -50,8 +50,22 @@ check("next(light)=latte", TH.next_theme("light") == "latte")
 check("next(latte)=ocean", TH.next_theme("latte") == "ocean")
 check("next(forest)=gta6", TH.next_theme("forest") == "gta6")
 check("next(gta6)=cyber", TH.next_theme("gta6") == "cyber")
-check("next(cyber)=dark (замыкание круга)", TH.next_theme("cyber") == "dark")
+check("next(cyber)=garland (новогодний блок)", TH.next_theme("cyber") == "garland")
+check("next(garland)=candycane", TH.next_theme("garland") == "candycane")
+check("next(candycane)=snow", TH.next_theme("candycane") == "snow")
+check("next(snow)=mandarin", TH.next_theme("snow") == "mandarin")
+check("next(mandarin)=nynight", TH.next_theme("mandarin") == "nynight")
+check("next(nynight)=dark (замыкание круга)", TH.next_theme("nynight") == "dark")
 check("next(bogus)=dark (безопасно)", TH.next_theme("bogus") == "dark")
+
+# 5а. Новогодний блок (v1.4.11): 5 тем одним куском в конце круга
+check("новогодний блок: 5 тем подряд в конце THEME_ORDER",
+      TH.THEME_ORDER[-5:] == ("garland", "candycane", "snow", "mandarin", "nynight"))
+check("новогодний блок: разные акценты (5 представлений праздника)",
+      len({TH.THEMES[k]["accent"].lower() for k in ("garland", "candycane", "snow", "mandarin", "nynight")}) == 5)
+check("среди новогодних есть и тёмные, и светлые",
+      len({TH._lum(TH.THEMES[k]["bg"]) > 0.4
+          for k in ("garland", "candycane", "snow", "mandarin", "nynight")}) == 2)
 
 # 6. Бренд-цвета не зависят от темы: 8 сервисов (v1.3.20 + HearThis/ccMixter), все hex
 check("BRAND_COLORS: 8 сервисов", len(TH.BRAND_COLORS) == 8)
@@ -91,8 +105,8 @@ check("latte: светлая (bg светлее fg)",
 check("cyber: тёмная с кислотным акцентом",
       TH.THEMES["cyber"]["bg"] in ("#070b09",)
       and TH.THEMES["cyber"]["accent"].lower() == "#00e87b")
-check("9 тем дают 9 разных bg (сетка галереи не имеет повторов)",
-      len({pal["bg"].lower() for pal in TH.THEMES.values()}) == 9)
+check("14 тем дают 14 разных bg (сетка галереи не имеет повторов)",
+      len({pal["bg"].lower() for pal in TH.THEMES.values()}) == 14)
 
 # 10. v1.4.5 unslop-бар (референс heydamir/unslop, tokens.md):
 #     muted-текст >= 4.5:1 на каждой поверхности; текст на акценте >= 4.5:1
@@ -115,6 +129,15 @@ bad_mut["fg_secondary"] = "#5a6270"  # светлый muted на тёмном oc
 check("validate: ловит muted ниже unslop-бара на raised-поверхности",
       any("fg_secondary" in p for p in TH.validate_theme(bad_mut)),
       str(TH.validate_theme(bad_mut)))
+
+# 11. Новогодние темы v1.4.11: локализованы в ru И en (иначе _theme_name упадёт)
+_ny = ("garland", "candycane", "snow", "mandarin", "nynight")
+check("I18N ru: все 5 новогодних тем подписаны",
+      all(f"theme_{k}" in M.I18N["ru"] for k in _ny))
+check("I18N en: все 5 новогодних тем подписаны",
+      all(f"theme_{k}" in M.I18N["en"] for k in _ny))
+check("подписи новогодних тем не совпадают с ключами (не 'garland')",
+      all(M.I18N["ru"][f"theme_{k}"].lower() != k for k in _ny))
 
 print(f"\n===== ИТОГ: PASS={len(PASS)} FAIL={len(FAIL)} =====")
 for f in FAIL:

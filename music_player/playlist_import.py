@@ -163,9 +163,23 @@ def detect_url(url):
 
 
 def _http_get(url, timeout=NET_TIMEOUT):
+    """GET с капой размера (v1.4.11, аудит): плейлист/текст больше 5 MB не
+    бывает, а ссылку пользователь может вставить любую — огромный (или
+    бесконечный) ответ больше не способен съесть ОЗУ."""
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept-Language": "en"})
+    cap = 5 * 1024 * 1024
+    chunks = []
+    size = 0
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+        while True:
+            part = r.read(65536)
+            if not part:
+                break
+            size += len(part)
+            if size > cap:
+                raise ValueError("файл плейлиста больше 5 MB — это не плейлист")
+            chunks.append(part)
+    return b"".join(chunks).decode("utf-8", "replace")
 
 
 # ============================================================

@@ -10,7 +10,8 @@ v1.3.10:
 import urllib.request
 import urllib.parse
 import json
-from utils import log_info, log_error, save_to_cache, cache_exists, get_cache_path
+from utils import (log_info, log_error, save_to_cache, cache_exists, get_cache_path,
+                   capped_read, capped_read_requests)
 
 class iTunesAPI:
     BASE = "https://itunes.apple.com/search"
@@ -157,7 +158,8 @@ class iTunesAPI:
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             })
             with urllib.request.urlopen(req, timeout=10) as resp:
-                return save_to_cache(url, resp.read(), "covers")
+                # v1.4.11 (аудит): читаем кусками с капой
+                return save_to_cache(url, capped_read(resp), "covers")
         except Exception as e:
             log_error("iTunes: обложка", e)
             return None

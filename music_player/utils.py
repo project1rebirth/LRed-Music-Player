@@ -189,11 +189,66 @@ def get_cache_path(url, subdir="covers"):
     ext = ".jpg" if subdir == "covers" else ".mp3"
     return CACHE_DIR / subdir / f"{h}{ext}"
 
+def safe_id(value, fallback="no_id"):
+    """Идентификатор трека для ИМЕНИ файла кэша (v1.4.11, аудит
+    безопасности): только [A-Za-z0-9_-] и капа 64 символа.
+
+    Трек может прийти не только из живого поиска, но и из импортированного
+    плейлиста / старой библиотеки — id вида «../../evil» больше не может
+    вывести путь кэш-файла за пределы каталога кэша (path traversal).
+    Реальные id всех источников (цифровые SC/Deezer/HearThis, [A-Za-z0-9_-]
+    YouTube/YTM/Audius) санитайзер не меняет — кэш не инвалидируется."""
+    s = re.sub(r"[^A-Za-z0-9_-]", "", str(value or ""))[:64]
+    return s or fallback
+
 def cache_exists(url, subdir="covers"):
     return get_cache_path(url, subdir).exists()
 
+# v1.4.11 (аудит): обложка больше 10 MB — не обложка. URL обложки может
+# прийти из импортированного плейлиста/старой библиотеки — огромный (или
+# бесконечный) ответ не должен съедать ОЗУ, поэтому читаем кусками.
+COVER_MAX_BYTES = 10 * 1024 * 1024
+
+
+def capped_read(resp, cap=COVER_MAX_BYTES, chunk=65536):
+    """Байты ответа urlopen (файловой объект) кусками, с капой размера.
+    Превышение капы поднимает ValueError — вызывающий ловит как ошибку сети."""
+    buf = bytearray()
+    while True:
+        part = resp.read(chunk)
+        if not part:
+            break
+        buf.extend(part)
+        if len(buf) > cap:
+            raise ValueError(f"ответ больше {cap // (1024 * 1024)} MB — не обложка")
+    return bytes(buf)
+
+
+def capped_read_requests(resp, cap=COVER_MAX_BYTES, chunk=65536):
+    """Байты requests-ответа (запрос со stream=True) кусками, с капой.
+    Соединение закрывается в любом случае (finally)."""
+    try:
+        buf = bytearray()
+        for part in resp.iter_content(chunk):
+            buf.extend(part)
+            if len(buf) > cap:
+                raise ValueError(f"ответ больше {cap // (1024 * 1024)} MB — не обложка")
+        return bytes(buf)
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+
 def save_to_cache(url, data, subdir="covers"):
     path = get_cache_path(url, subdir)
+    # v1.4.11 (аудит подключений): обложка (байты) уже в кэше — НЕ
+    # перекачиваем и не перезаписываем (SoundCloud/HearThis звали это без
+    # проверки — каждая игра трека качала обложку заново). Текстовые записи
+    # (кэш client_id SC) обновляются как раньше — ротация id не ломается.
+    if isinstance(data, bytes) and path.exists():
+        return str(path)
     try:
         mode = "wb" if isinstance(data, bytes) else "w"
         # v1.3.30-фикс: атомарная запись (tmp + os.replace). Прежние два потока
@@ -273,9 +328,11 @@ def download_image_urllib(url, save_path, timeout=10):
         req = urllib.request.Request(url, headers={
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         })
+        # v1.4.11 (аудит): кусками с капой — огромный ответ не съедает ОЗУ
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            with open(save_path, "wb") as f:
-                f.write(resp.read())
+            data = capped_read(resp)
+        with open(save_path, "wb") as f:
+            f.write(data)
         return True
     except Exception as e:
         log_error(f"Ошибка загрузки изображения {url}", e)

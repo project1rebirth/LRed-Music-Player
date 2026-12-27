@@ -46,9 +46,12 @@ _MAX_TAGS = 120
 
 
 def safe_name(text, fallback="track"):
-    """Имя файла без символ-мусора; длина ограничена (флешки FAT32)."""
+    """Имя файла без символ-мусора; длина ограничена (флешки FAT32).
+    v1.4.11 (аудит): с краёв срезаются и пробелы, и точки — «../../x»
+    после вырезания слэшей не оставляет имени из одних точек/пробелов
+    (Windows такие имена вообще не принимает)."""
     text = _SANITIZE.sub(" ", (text or "").strip())
-    text = re.sub(r"\s+", " ", text).strip().strip(".")
+    text = re.sub(r"\s+", " ", text).strip().strip(" .")
     return (text or fallback)[:_MAX_TAGS]
 
 

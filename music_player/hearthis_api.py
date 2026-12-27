@@ -16,7 +16,8 @@ HearThis.at API (v1.3.20) — источник №7, площадка ремик
   JSON-редиректы, так что совместимо с существующим пайплайном.
 """
 import requests
-from utils import log_info, log_error, save_to_cache, cache_exists, get_cache_path
+from utils import (log_info, log_error, save_to_cache, cache_exists, get_cache_path,
+                   capped_read, capped_read_requests)
 
 
 class HearThisRateLimited(RuntimeError):
@@ -83,6 +84,34 @@ class HearThisAPI:
             "stream_url": item.get("stream_url") or "",
             "source": "hearthis",
         }
+
+    # ------------------------------------------------------------
+    # Жанровая лента (v1.4.11)
+    # ------------------------------------------------------------
+    def category_feed(self, slug, limit=24, page=1):
+        """Популярные треки КАТЕГОРИИ HearThis (v1.4.11: жанровая лента
+        рекомендаций — breakcore/hardcore/psytrance/IDM и десятки других
+        жанров живут категориями площадки, а не в enum трендов Audius).
+
+        Эндпоинт /feed/?type=popular&category=<slug> проверен живьём
+        (декабрь 2026): отдаёт список треков с теми же полями, что поиск.
+        Слаг — не выдумка, а значение из /categories/ площадки (включая
+        их опечатку «raggae» для Reggae). Лимит API — как у поиска."""
+        if not slug:
+            return []
+        data = self._get("/feed/", {"type": "popular", "category": str(slug),
+                                    "page": page,
+                                    "count": max(1, min(limit, 50))})
+        if not isinstance(data, list):
+            return []
+        tracks = []
+        for item in data[:limit]:
+            try:
+                tracks.append(self._to_track(item))
+            except Exception as e:
+                log_error("HearThis: парсинг трека категории", e)
+        log_info(f"HearThis: категория {slug} — {len(tracks)} треков")
+        return tracks
 
     # ------------------------------------------------------------
     # Поиск
@@ -165,9 +194,10 @@ class HearThisAPI:
         if cache_exists(url, "covers"):
             return str(get_cache_path(url, "covers"))
         try:
-            r = self.s.get(url, timeout=10)
+            # v1.4.11 (аудит): stream + капа — огромный ответ не съедает ОЗУ
+            r = self.s.get(url, timeout=10, stream=True)
             r.raise_for_status()
-            return save_to_cache(url, r.content, "covers")
+            return save_to_cache(url, capped_read_requests(r), "covers")
         except Exception as e:
             log_error("HearThis: обложка", e)
             return None

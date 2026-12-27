@@ -18,7 +18,7 @@ from urllib.parse import urljoin
 from concurrent.futures import ThreadPoolExecutor
 import pygame
 from pygame import mixer
-from utils import log_info, log_error, cleanup_cache, CANCELLED
+from utils import log_info, log_error, cleanup_cache, CANCELLED, safe_id
 
 # v1.4.3: ffmpeg-бинарник резолвится лениво (первый реальный вызов), а не при
 # импорте модуля: imageio_ffmpeg держит в ОЗУ ~6 MB, которые до первого
@@ -689,7 +689,9 @@ class AudioPlayer:
 
             self.current_track = track_info or {}
             source = self.current_track.get("source", "unknown")
-            tid = str(self.current_track.get("id", "no_id"))
+            # v1.4.11 (аудит): id может прийти из импортированного плейлиста —
+            # санитайзим, иначе имя кэш-файла может выйти за пределы кэша
+            tid = safe_id(self.current_track.get("id"), "no_id")
 
             if source == "bandcamp":
                 headers = BANDCAMP_HEADERS
@@ -903,7 +905,8 @@ class AudioPlayer:
             return False
         track_info = track_info or {}
         source = track_info.get("source", "unknown")
-        tid = str(track_info.get("id", "no_id"))
+        # v1.4.11 (аудит): санитайзим id — путь кэша не выходит наружу
+        tid = safe_id(track_info.get("id"), "no_id")
 
         if source == "bandcamp":
             headers = BANDCAMP_HEADERS

@@ -113,7 +113,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from utils import (log_info, log_error, load_config, save_config, get_cache_size_mb,
                    sync_cache_limit_from_config, get_cache_manager,
-                   get_cache_path, download_image_urllib)
+                   get_cache_path, download_image_urllib, safe_id)
 from soundcloud_api import SoundCloudAPI
 from bandcamp_api import BandcampAPI
 from youtube_api import YouTubeAPI, normalize_chapters
@@ -130,7 +130,7 @@ from playlist_manager import PlaylistManager
 from playlist_import import (from_url as pl_from_url, from_file as pl_from_file,
                              from_text as pl_from_text, match_entry as pl_match_entry)
 from artist_profile import ArtistProfiles, REASON_NO_ID
-from recommendations import RecommendationsFeed, MAX_SEEDS
+from recommendations import RecommendationsFeed, MAX_SEEDS, FEED_GENRES
 from lyrics import LyricsFetcher, LyricsPanel
 from icons import load_font, build_icons, ui_family, vector_photo
 # COLORS — ЖИВОЙ словарь текущей темы, единственный экземпляр лежит в themes.py
@@ -184,17 +184,12 @@ SOURCE_LABELS["stream"] = "🌐"
 # в recommendations.py, сборка — в _feed_seeds_and_exclude).
 FEED_LIMIT = 32
 
-# Жанры ленты: значения Audius + русские подписи (в en-UI подпись = значение).
-AUDIUS_GENRES = (
-    ("Electronic", "Электронная"), ("Hip-Hop/Rap", "Хип-хоп"),
-    ("Techno", "Техно"), ("House", "Хаус"), ("Deep House", "Дип-хаус"),
-    ("Drum & Bass", "Драм-н-бейс"), ("Dubstep", "Дабстеп"), ("Trap", "Трэп"),
-    ("Lo-Fi", "Лоу-фай"), ("Rock", "Рок"), ("Pop", "Поп"),
-    ("Metal", "Метал"), ("Jazz", "Джаз"), ("Classical", "Классика"),
-    ("Ambient", "Эмбиент"), ("R&B/Soul", "РнБ/Соул"), ("Reggae", "Регги"),
-    ("Dance", "Танцевальная"), ("Indie", "Инди"), ("Synthwave", "Синтвейв"),
-    ("Phonk", "Фонк"),
-)
+# Жанры ленты (v1.4.11): реестр живёт в recommendations.FEED_GENRES и знает
+# для каждого жанра свои маршруты (Audius-тренды / категория HearThis /
+# поиск по ключевому слову — все значения проверены живыми запросами).
+# Здесь — только подписи для комбобокса: ru-локализованные / en-как-значение.
+# Порядок и группировка: электроника -> ниша (hardtekk/breakcore/...) ->
+# бас/брейки -> чилл -> хип-хоп -> рок -> прочее.
 
 # TTL-кэш результатов поиска (v1.3.20): повторный поиск того же запроса
 # мгновенный и без похода в сеть (rate-лимиты HearThis/центров не жгутся).
@@ -334,6 +329,8 @@ I18N = {
         "rec_ok": "Лента обновлена: {}",
         "rec_reason_trend": "Тренд Audius", "rec_reason_underground": "Андиграунд Audius",
         "rec_reason_chart": "Чарт Deezer",
+        "rec_reason_htcat": "Популярно на HearThis",
+        "rec_reason_genre": "Жанр: {}",
         "rec_reason_similar": "Похоже на: {}",
         "tooltip_rec_refresh": "Обновить ленту рекомендаций",
         "search_placeholder": "Поиск...", "limit": "Лимит:", "meta": "Мета:",
@@ -494,6 +491,9 @@ I18N = {
         "theme_dark": "Тёмная", "theme_black": "Чёрная (OLED)", "theme_light": "Светлая",
         "theme_latte": "Латте", "theme_ocean": "Океан", "theme_sunset": "Синтвейв",
         "theme_forest": "Лес", "theme_gta6": "GTA VI", "theme_cyber": "Киберпанк",
+        "theme_garland": "Гирлянда", "theme_candycane": "Палочка-конфета",
+        "theme_snow": "Снежная", "theme_mandarin": "Мандариновая",
+        "theme_nynight": "Новогодняя ночь",
         "theme_changed": "Тема: {}",
         "theme_picker_title": "Выбор темы",
         "theme_hint": "Клик — предпросмотр • Двойной клик — применить • Ctrl+T — следующая",
@@ -678,6 +678,8 @@ I18N = {
         "rec_ok": "Feed refreshed: {}",
         "rec_reason_trend": "Audius trending", "rec_reason_underground": "Audius underground",
         "rec_reason_chart": "Deezer chart",
+        "rec_reason_htcat": "HearThis popular",
+        "rec_reason_genre": "Genre: {}",
         "rec_reason_similar": "Similar to: {}",
         "tooltip_rec_refresh": "Refresh recommendations feed",
         "search_placeholder": "Search...", "limit": "Limit:", "meta": "Meta:",
@@ -838,6 +840,9 @@ I18N = {
         "theme_dark": "Dark", "theme_black": "Black (OLED)", "theme_light": "Light",
         "theme_latte": "Latte", "theme_ocean": "Ocean", "theme_sunset": "Synthwave",
         "theme_forest": "Forest", "theme_gta6": "GTA VI", "theme_cyber": "Cyberpunk",
+        "theme_garland": "Garland", "theme_candycane": "Candy Cane",
+        "theme_snow": "Snowy", "theme_mandarin": "Tangerine",
+        "theme_nynight": "New Year Night",
         "theme_changed": "Theme: {}",
         "theme_picker_title": "Pick a theme",
         "theme_hint": "Click — preview • Double-click — apply • Ctrl+T — next",
@@ -1697,9 +1702,12 @@ class LRed:
         grid = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         grid.pack(padx=12, pady=(2, 4))
         cards = {}
+        # v1.4.11: тем 14 — галерея в 4 колонки (было 3×3), окно не вытягивается
+        # в высоту на низких экранах; при малом числе тем — прежние 3 колонки
+        _cols = 3 if len(THEME_ORDER) <= 9 else 4
         for i, key in enumerate(THEME_ORDER):
             pal = THEMES[key]
-            r, c = divmod(i, 3)
+            r, c = divmod(i, _cols)
             cell = tk.Frame(grid, bg=COLORS["bg"])
             cell.grid(row=r, column=c, padx=6, pady=6)
             card = tk.Frame(cell, bg=pal["bg"], width=156, height=96, cursor="hand2",
@@ -3649,24 +3657,25 @@ class LRed:
     # жанр/период переживают перезапуск (config.feed).
     # ============================================================
     def _genre_values(self):
-        """Подписи жанров для комбобокса (ru-локализованные / en-как-в-Audius)."""
-        labels = tuple((lbl if self.lang == "ru" else val) for val, lbl in AUDIUS_GENRES)
+        """Подписи жанров для комбобокса (ru-локализованные / en-как-значение)."""
+        labels = tuple((lbl if self.lang == "ru" else val)
+                       for val, lbl, *_rest in FEED_GENRES)
         return (self.t("rec_genre_all"),) + labels
 
     def _genre_label(self, value):
         if not value:
             return self.t("rec_genre_all")
         if self.lang == "ru":
-            for val, lbl in AUDIUS_GENRES:
+            for val, lbl, *_rest in FEED_GENRES:
                 if val == value:
                     return lbl
         return value
 
     def _genre_value(self, label):
-        """Обратная мапка подписи комбобокса в значение Audius."""
+        """Обратная мапка подписи комбобокса в значение жанра."""
         if label == self.t("rec_genre_all"):
             return ""
-        for val, lbl in AUDIUS_GENRES:
+        for val, lbl, *_rest in FEED_GENRES:
             if (self.lang == "ru" and lbl == label) or val == label:
                 return val
         return ""
@@ -3698,6 +3707,10 @@ class LRed:
             return self.t("rec_reason_trend")
         if key == "chart":
             return self.t("rec_reason_chart")
+        if key == "htcat":
+            return self.t("rec_reason_htcat")
+        if key == "genre":
+            return self.t("rec_reason_genre", label) if label else self.t("rec_reason_trend")
         if key == "underground":
             return self.t("rec_reason_underground")
         return ""
@@ -4748,7 +4761,8 @@ class LRed:
                 success = bool(res)
 
             elif source == "youtube":
-                tid = str(track.get("id", "no_id"))
+                # v1.4.11 (аудит): id из импортированного плейлиста санитайзится
+                tid = safe_id(track.get("id"), "no_id")
                 file_path = os.path.join(self.player.cache_dir, f"youtube_{tid}")
                 cached_file = None
                 for ext in ["mp3", "webm", "m4a", "ogg", "opus"]:
@@ -7283,7 +7297,9 @@ class LRed:
 
     def _yt_cached_path(self, track):
         """Закэшированный YouTube-файл (любой поддержанный ext) | None."""
-        base = os.path.join(self.player.cache_dir, f"youtube_{track.get('id', 'no_id')}")
+        # v1.4.11 (аудит): id санитайзится — путь не выходит за пределы кэша
+        base = os.path.join(self.player.cache_dir,
+                            f"youtube_{safe_id(track.get('id'), 'no_id')}")
         for ext in ("mp3", "webm", "m4a", "ogg", "opus"):
             cand = f"{base}.{ext}"
             try:
@@ -7327,7 +7343,9 @@ class LRed:
                 if cached:
                     return cached
                 url = track.get("url") or f"https://www.youtube.com/watch?v={track.get('id')}"
-                base = os.path.join(self.player.cache_dir, f"youtube_{track.get('id', 'no_id')}")
+                base = os.path.join(
+                    self.player.cache_dir,
+                    f"youtube_{safe_id(track.get('id'), 'no_id')}")
                 res = self.yt_api.download_track(url, base, cancel_check=cancel_check,
                                                  allow_explicit=self.yt18_enabled,
                                                  cookies=self.yt_cookies)
@@ -8065,24 +8083,61 @@ class LRed:
 
     def _open_settings(self):
 
-        win = tk.Toplevel(self.root)
-        win.title(self.t("settings_title"))
-        win.configure(bg=COLORS["bg"])
-        win.transient(self.root)
-        win.resizable(False, False)
+        top = tk.Toplevel(self.root)
+        top.title(self.t("settings_title"))
+        top.configure(bg=COLORS["bg"])
+        top.transient(self.root)
+        top.resizable(False, False)
         self._dialog_themed = []
         dlg = lambda w, **spec: self._dialog_themed.append((w, spec)) or w
         _settings_hooks = []  # хуки чипов темы — снимаются при закрытии окна
 
         def _settings_destroyed(e=None):
-            if e is not None and e.widget is not win:
+            if e is not None and e.widget is not top:
                 return
             self._dialog_themed = []
             for h in _settings_hooks:
                 if h in self._theme_ui_hooks:
                     self._theme_ui_hooks.remove(h)
 
-        win.bind("<Destroy>", _settings_destroyed)
+        top.bind("<Destroy>", _settings_destroyed)
+
+        # v1.4.11: настройки прокручиваются. Контент вырос (v1.4.11: импорт,
+        # alt-бэкенды, жанры...) и окно 1203px выше экрана ноутбуков —
+        # низ (чипы тем, кнопки) физически не было видно. Секции — в canvas,
+        # «Сохранить/Отмена» — фиксированы под областью прокрутки.
+        body = dlg(tk.Frame(top, bg=COLORS["bg"]), bg="bg")
+        body.pack(fill="both", expand=True)
+        canvas = dlg(tk.Canvas(body, bg=COLORS["bg"], highlightthickness=0), bg="bg")
+        vsb = tk.Scrollbar(body, orient=tk.VERTICAL, command=canvas.yview,
+                           bg=COLORS["bg"], troughcolor=COLORS["bg_tertiary"],
+                           activebackground=COLORS["bg_secondary"])
+        canvas.configure(yscrollcommand=vsb.set)
+        canvas.pack(side=tk.LEFT, fill="both", expand=True)
+        inner = dlg(tk.Frame(canvas, bg=COLORS["bg"]), bg="bg")
+        _cwin = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def _inner_conf(_e=None):
+            # канва запрашивает размер контента (items НЕ влияют на reqsize
+            # канвы сами по себе — без этого окно сжималось до дефолтных
+            # ~390x270 и секции обрезались); при кэпе высоты окна канва
+            # получает меньше — тогда включается прокрутка
+            canvas.configure(width=max(1, inner.winfo_reqwidth()),
+                             height=max(1, inner.winfo_reqheight()))
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            # полоса прокрутки видна только когда контент выше области
+            if inner.winfo_reqheight() <= canvas.winfo_height():
+                vsb.pack_forget()
+            else:
+                vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        inner.bind("<Configure>", _inner_conf)
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(_cwin, width=e.width))
+        top.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-1 * int(e.delta / 120), "units"))
+        top.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))   # Linux колесо вверх
+        top.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))    # Linux колесо вниз
+
+        # весь код ниже пакует секции в прокручиваемую область
+        win = inner
 
         dlg(tk.Label(win, text=self.t("settings_queue"), bg=COLORS["bg"], fg=COLORS["accent"],
                  font=(self.ui_family, 10, "bold"), anchor="w"),
@@ -8532,22 +8587,29 @@ class LRed:
                            activebackground="bg", activeforeground="fg").pack(side=tk.LEFT, padx=(0, 8))
 
         # ===== Тема: свотчи-чипы — живой предпросмотр одним кликом без выпадающих списков =====
-        theme_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
-        theme_row.pack(fill="x", padx=16, pady=(4, 0))
-        dlg(tk.Label(theme_row, text=self.t("set_theme"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
-                 font=(self.ui_family, 9)), bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(0, 8))
+        # v1.4.11: тем 14 — один ряд уже не влезает в окно, поэтому чипы
+        # переносятся по 7 на ряд (новогодний блок — вторым рядом целиком)
+        _theme_rows_frame = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        _theme_rows_frame.pack(fill="x", padx=16, pady=(4, 0))
+        dlg(tk.Label(_theme_rows_frame, text=self.t("set_theme"), bg=COLORS["bg"],
+                 fg=COLORS["fg_secondary"], font=(self.ui_family, 9)),
+                 bg="bg", fg="fg_secondary").pack(anchor="w")
         _theme_before_dialog = self.theme_key
         chips = {}
-        for key in THEME_ORDER:
-            pal = THEMES[key]
-            chip = tk.Frame(theme_row, bg=pal["bg"], width=34, height=34, cursor="hand2",
-                            highlightthickness=2, highlightbackground=pal["border"],
-                            highlightcolor=pal["border"])
-            chip.pack(side=tk.LEFT, padx=(0, 5), pady=2)
-            chip.pack_propagate(False)
-            tk.Frame(chip, bg=pal["accent"], height=8).pack(side=tk.BOTTOM, fill=tk.X)
-            chips[key] = chip
-            self._add_tooltip(chip, f"theme_{key}")
+        _CHIPS_PER_ROW = 7
+        for _ri in range(0, len(THEME_ORDER), _CHIPS_PER_ROW):
+            theme_row = dlg(tk.Frame(_theme_rows_frame, bg=COLORS["bg"]), bg="bg")
+            theme_row.pack(anchor="w", pady=(2, 0))
+            for key in THEME_ORDER[_ri:_ri + _CHIPS_PER_ROW]:
+                pal = THEMES[key]
+                chip = tk.Frame(theme_row, bg=pal["bg"], width=34, height=34, cursor="hand2",
+                                highlightthickness=2, highlightbackground=pal["border"],
+                                highlightcolor=pal["border"])
+                chip.pack(side=tk.LEFT, padx=(0, 5), pady=2)
+                chip.pack_propagate(False)
+                tk.Frame(chip, bg=pal["accent"], height=8).pack(side=tk.BOTTOM, fill=tk.X)
+                chips[key] = chip
+                self._add_tooltip(chip, f"theme_{key}")
         self._settings_chips = chips  # доступ для тестов
 
         def _chip_handler(key):
@@ -8575,7 +8637,8 @@ class LRed:
         _settings_hooks.append(_chip_rings)
         _chip_rings()
 
-        btns = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        # кнопки — вне прокручиваемой области, всегда видны внизу окна
+        btns = dlg(tk.Frame(top, bg=COLORS["bg"]), bg="bg")
         btns.pack(fill="x", padx=16, pady=(10, 14))
 
         def _save():
@@ -8665,14 +8728,14 @@ class LRed:
                      f"theme={self.theme_key} "
                      f"yt18={self.yt18_enabled} cookies={'да' if self.yt_cookies else 'нет'} "
                      f"cache={self.cache_limit_mb}MB keep_audio={self.keep_audio_on_exit}")
-            win.destroy()
+            top.destroy()
 
         def _cancel():
             # Отмена возвращает тему, которая была до открытия окна
             if self.theme_key != _theme_before_dialog:
                 self._set_theme(_theme_before_dialog, save=False)
             self._layout_var.set(self.layout_key)  # и режим интерфейса (v1.3.31)
-            win.destroy()
+            top.destroy()
 
         dlg(tk.Button(btns, text=self.t("set_save"), command=_save,
                   bg=COLORS["accent"], fg=COLORS["accent_fg"], relief=tk.FLAT, cursor="hand2",
@@ -8683,13 +8746,22 @@ class LRed:
                   font=(self.ui_family, 9), padx=14, pady=4),
                   bg="btn_bg", fg="fg").pack(side=tk.RIGHT, padx=(0, 8))
 
-        # Центрируем окно настроек над главным окном
-        win.update_idletasks()
+        # Центрируем окно настроек над главным окном; высота кэпится экраном —
+        # на ноутбуках низ (чипы тем, кнопки) больше не срезается, настройки
+        # прокручиваются (v1.4.11)
+        top.update_idletasks()
         try:
-            w, h = win.winfo_reqwidth(), win.winfo_reqheight()
-            x = self.root.winfo_x() + max(0, (self.root.winfo_width() - w) // 2)
-            y = self.root.winfo_y() + max(0, (self.root.winfo_height() - h) // 3)
-            win.geometry(f"+{x}+{y}")
+            w = top.winfo_reqwidth() + vsb.winfo_reqwidth() + 2
+            h = top.winfo_reqheight() + 2
+            max_h = int(top.winfo_screenheight() * 0.86)
+            if h > max_h:
+                top.geometry(f"{w}x{max_h}")
+                top.update_idletasks()
+                _inner_conf()  # полоса прокрутки теперь нужна
+            w2, h2 = top.winfo_width(), top.winfo_height()
+            x = self.root.winfo_x() + max(0, (self.root.winfo_width() - w2) // 2)
+            y = self.root.winfo_y() + max(0, (self.root.winfo_height() - h2) // 3)
+            top.geometry(f"+{x}+{y}")
         except Exception:
             pass
 

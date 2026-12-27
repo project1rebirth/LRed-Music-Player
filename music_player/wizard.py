@@ -248,31 +248,34 @@ class SetupWizard:
         grid.pack()
         self._theme_cards = {}
         self._theme_name_labels = {}
+        # v1.4.11: тем 14 (новогодний блок) — сетка 4 колонки карточками
+        # чуть уже/ниже, чтобы всё влезло в фиксированное окно 780x500
+        _cols = 3 if len(THEME_ORDER) <= 9 else 4
         for i, key in enumerate(THEME_ORDER):
             pal = THEMES[key]
-            rr, cc = divmod(i, 3)
+            rr, cc = divmod(i, _cols)
             cell = tk.Frame(grid, bg=COLORS["bg"])
             cell.grid(row=rr, column=cc, padx=6, pady=6)
-            card = tk.Frame(cell, bg=pal["bg"], width=158, height=92, cursor="hand2",
+            card = tk.Frame(cell, bg=pal["bg"], width=128, height=82, cursor="hand2",
                             highlightthickness=2, highlightbackground=pal["border"],
                             highlightcolor=pal["border"])
             card.pack()
             card.pack_propagate(False)
             top = tk.Frame(card, bg=pal["bg"])
-            top.pack(fill="x", padx=8, pady=(7, 0))
+            top.pack(fill="x", padx=6, pady=(6, 0))
             tk.Label(top, text="Aa ♪", bg=pal["bg"], fg=pal["fg"],
-                     font=(self.ui_family, 11, "bold")).pack(side=tk.LEFT)
+                     font=(self.ui_family, 10, "bold")).pack(side=tk.LEFT)
             badges = tk.Frame(top, bg=pal["bg"])
             badges.pack(side=tk.RIGHT)
             for color in (pal["accent_dz"], pal["accent_bc"], pal["accent_it"]):
-                tk.Frame(badges, bg=color, width=14, height=8).pack(side=tk.LEFT, padx=(3, 0))
+                tk.Frame(badges, bg=color, width=12, height=7).pack(side=tk.LEFT, padx=(3, 0))
             pb = tk.Frame(card, bg=pal["progress_bg"], height=6)
-            pb.pack(fill="x", padx=8, pady=(6, 0))
+            pb.pack(fill="x", padx=6, pady=(5, 0))
             pb.pack_propagate(False)
-            tk.Frame(pb, bg=pal["progress_fill"], width=92, height=6).pack(side=tk.LEFT)
+            tk.Frame(pb, bg=pal["progress_fill"], width=72, height=6).pack(side=tk.LEFT)
             nm = tk.Label(card, text=self._theme_label(key), bg=pal["bg"], fg=pal["fg_secondary"],
                           font=(self.ui_family, 8))
-            nm.pack(side=tk.BOTTOM, anchor="w", padx=8, pady=(0, 5))
+            nm.pack(side=tk.BOTTOM, anchor="w", padx=6, pady=(0, 4))
             self._theme_name_labels[key] = nm
             self._theme_cards[key] = card
             card.bind("<Button-1>", self._card_click(key))
@@ -290,10 +293,16 @@ class SetupWizard:
         names = {
             "ru": {"dark": "Тёмная", "black": "Чёрная (OLED)", "light": "Светлая",
                    "latte": "Латте", "ocean": "Океан", "sunset": "Синтвейв",
-                   "forest": "Лес", "gta6": "GTA VI", "cyber": "Киберпанк"},
+                   "forest": "Лес", "gta6": "GTA VI", "cyber": "Киберпанк",
+                   "garland": "Гирлянда", "candycane": "Палочка-конфета",
+                   "snow": "Снежная", "mandarin": "Мандариновая",
+                   "nynight": "Новогодняя ночь"},
             "en": {"dark": "Dark", "black": "Black (OLED)", "light": "Light",
                    "latte": "Latte", "ocean": "Ocean", "sunset": "Synthwave",
-                   "forest": "Forest", "gta6": "GTA VI", "cyber": "Cyberpunk"},
+                   "forest": "Forest", "gta6": "GTA VI", "cyber": "Cyberpunk",
+                   "garland": "Garland", "candycane": "Candy Cane",
+                   "snow": "Snowy", "mandarin": "Tangerine",
+                   "nynight": "New Year Night"},
         }
         return names.get(self.lang, names["ru"]).get(key, key)
 

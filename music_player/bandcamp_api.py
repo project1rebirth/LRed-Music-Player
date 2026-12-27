@@ -12,7 +12,8 @@ import re
 import json
 import html as html_mod
 import requests
-from utils import log_info, log_error, save_to_cache, cache_exists, get_cache_path
+from utils import (log_info, log_error, save_to_cache, cache_exists, get_cache_path,
+                   capped_read, capped_read_requests)
 
 class BandcampAPI:
     # Актуальный endpoint поиска (его использует сам сайт bandcamp.com)
@@ -209,9 +210,10 @@ class BandcampAPI:
         if cache_exists(url, "covers"):
             return str(get_cache_path(url, "covers"))
         try:
-            r = self.s.get(url, timeout=10)
+            # v1.4.11 (аудит): stream + капа — огромный ответ не съедает ОЗУ
+            r = self.s.get(url, timeout=10, stream=True)
             r.raise_for_status()
-            return save_to_cache(url, r.content, "covers")
+            return save_to_cache(url, capped_read_requests(r), "covers")
         except Exception as e:
             log_error("BC: обложка", e)
             return None

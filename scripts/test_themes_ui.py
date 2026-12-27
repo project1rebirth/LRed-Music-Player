@@ -219,9 +219,14 @@ mp._open_settings()
 pump(0.4)
 check("настройки: окно открылось", getattr(mp, "_dialog_themed", None) is not None)
 chips = getattr(mp, "_settings_chips", None)
-check("настройки: 9 чипов тем", isinstance(chips, dict) and len(chips) == len(THEME_ORDER),
+check("настройки: все чипы тем (по len(THEME_ORDER), v1.4.11 — 14 в двух рядах)",
+      isinstance(chips, dict) and len(chips) == len(THEME_ORDER),
       str(type(chips)) + str(len(chips) if chips else 0))
 if chips:
+    # v1.4.11: чипы переносятся по 7 на ряд — все видны, ни один не обрезан
+    _chip_rows = {ch.winfo_parent() for ch in chips.values()}
+    check("чипы: разложены по рядам (2 ряда при 14 темах)", len(_chip_rows) >= 2,
+          str(len(_chip_rows)))
     mp._theme_preview("light"); pump(0.3)
     check("чипы: предпросмотр применился", mp.theme_key == "light")
     check("чипы: предпросмотр НЕ сохранён", mp.config.get("ui", {}).get("theme") != "light")

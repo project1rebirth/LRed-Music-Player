@@ -13,7 +13,8 @@ v1.3.10:
 import re
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from utils import log_info, log_error, save_to_cache, load_from_cache, load_config
+from utils import (log_info, log_error, save_to_cache, load_from_cache, load_config,
+                   capped_read, capped_read_requests)
 
 class SoundCloudAPI:
     BASE = "https://api-v2.soundcloud.com"
@@ -343,9 +344,10 @@ class SoundCloudAPI:
         if not url:
             return None
         try:
-            r = self.s.get(url, timeout=10)
+            # v1.4.11 (аудит): stream=True + капа — огромный ответ не съедает ОЗУ
+            r = self.s.get(url, timeout=10, stream=True)
             r.raise_for_status()
-            return save_to_cache(url, r.content, "covers")
+            return save_to_cache(url, capped_read_requests(r), "covers")
         except Exception as e:
             log_error("SC: обложка", e)
             return None

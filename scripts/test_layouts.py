@@ -320,7 +320,16 @@ mp._open_settings()
 root.update()
 tops = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
 win = tops[-1]
-radios = [w for w in win.winfo_children() if isinstance(w, tk.Frame)
+
+
+# v1.4.11: секции настроек лежат в прокручиваемой canvas-области — ищем вглубь
+def _walk(w):
+    for c in w.winfo_children():
+        yield c
+        yield from _walk(c)
+
+
+radios = [w for w in _walk(win) if isinstance(w, tk.Frame)
           and any(isinstance(c, tk.Radiobutton) for c in w.winfo_children())]
 lay_radios = []
 for fr in radios:
@@ -353,7 +362,7 @@ mp._open_settings()
 root.update()
 win2 = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
 lay_radios2 = []
-for fr in [w for w in win2.winfo_children() if isinstance(w, tk.Frame)]:
+for fr in [w for w in _walk(win2) if isinstance(w, tk.Frame)]:
     for r in fr.winfo_children():
         if isinstance(r, tk.Radiobutton) and str(r.cget("variable")) == str(mp._layout_var):
             lay_radios2.append(r)

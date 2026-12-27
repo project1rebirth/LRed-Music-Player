@@ -9,6 +9,19 @@ os.environ["SDL_AUDIODRIVER"] = "dummy"
 import tkinter as tk
 import main as M
 
+# v1.4.11: тест больше не зависит от языка в config.json, оставшегося от
+# скриншот-стендов — задаём ru явно (с бэкапом/восстановлением)
+import json
+_CFG = os.path.join(os.path.dirname(M.__file__), "config.json")
+_CFG_BAK = open(_CFG, "rb").read() if os.path.exists(_CFG) else None
+try:
+    _cur = json.loads(_CFG_BAK or b"{}")
+except Exception:
+    _cur = {}
+_cur["lang"] = "ru"
+with open(_CFG, "w", encoding="utf-8") as f:
+    json.dump(_cur, f, ensure_ascii=False)
+
 root = tk.Tk()
 root.withdraw()
 mp = M.LRed(root)
@@ -21,7 +34,18 @@ tops = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)
         and w is not getattr(mp, "_sound_win", None)]
 assert tops, "окно настроек не создано"
 win = tops[0]
-kids = win.winfo_children()
+
+
+def all_descendants(w):
+    out = []
+    for c in w.winfo_children():
+        out.append(c)
+        out.extend(all_descendants(c))
+    return out
+
+
+# v1.4.11: секции лежат в прокручиваемой canvas-области — ищем вглубь
+kids = all_descendants(win)
 texts = []
 for ch in kids:
     try:
@@ -45,7 +69,7 @@ root.update()
 tops2 = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)
          and w is not getattr(mp, "_sound_win", None)]
 win2 = tops2[-1]
-cbs = [ch for ch in win2.winfo_children() if isinstance(ch, tk.Checkbutton)]
+cbs = [ch for ch in all_descendants(win2) if isinstance(ch, tk.Checkbutton)]
 states = []
 for cb in cbs:
     varname = str(cb.cget("variable"))
@@ -63,7 +87,7 @@ tops3 = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)
 win3 = tops3[-1]
 texts3 = []
 entries3 = []
-for ch in win3.winfo_children():
+for ch in all_descendants(win3):
     try:
         texts3.append(str(ch.cget("text")))
     except Exception:
@@ -84,21 +108,31 @@ print("SETTINGS OK #3: секция SoundCloud + поле client_id на мес�
 entries3[-1].delete(0, tk.END)
 entries3[-1].insert(0, "test_cid_1234567890abcdef")
 
-def all_descendants(w):
-    out = []
-    for c in w.winfo_children():
-        out.append(c)
-        out.extend(all_descendants(c))
-    return out
-
 btns = [ch for ch in all_descendants(win3) if isinstance(ch, tk.Button)]
 save_btn = next(b for b in btns if str(b.cget("text")) == mp.t("set_save"))
+
+# v1.4.11: окно кэпится высотой экрана (86%) — на маленьком экране (Xvfb 900)
+# контент выше окна, но окно не вылезает за экран; кнопки видны без прокрутки.
+# Замер ДО invoke: сохранение закрывает окно.
+scr_h = win3.winfo_screenheight()
+win_w, win_h = win3.winfo_width(), win3.winfo_height()
+_btns_frame = [f for f in win3.winfo_children() if isinstance(f, tk.Frame)
+               and any(isinstance(b, tk.Button) for b in f.winfo_children())]
+assert _btns_frame, "кнопки Сохранить/Отмена не в фиксированном (непрокручиваемом) низу"
+_bf = _btns_frame[0]
+_bf_bottom_inside = _bf.winfo_rooty() + _bf.winfo_height() <= win3.winfo_rooty() + win_h
+assert win_h <= int(scr_h * 0.86) + 2, \
+    f"окно {win_h}px выше кэпа экрана {scr_h}px"
+assert _bf_bottom_inside, "кнопки обрезаны нижним краем окна"
+
 save_btn.invoke()
 root.update()
 cfg = M.load_config()
 assert cfg.get("soundcloud", {}).get("client_id") == "test_cid_1234567890abcdef", \
     f"config не сохранился: {cfg.get('soundcloud')}"
 assert mp.sc_cid_manual == "test_cid_1234567890abcdef"
+print(f"SETTINGS OK #4b: окно {win_w}x{win_h} <= 86% экрана ({scr_h}), "
+      f"кнопки фиксированы снизу (canvas-прокрутка секций)")
 # подчистить
 cfg["soundcloud"]["client_id"] = None
 M.save_config(cfg)
@@ -153,4 +187,10 @@ root.update()
 print("SETTINGS OK #5: окно диагностики, 9 probe-запросов, статусы и итог")
 
 root.destroy()
+
+# вернуть исходный config.json (только поле языка менялось тестом)
+if _CFG_BAK is not None:
+    open(_CFG, "wb").write(_CFG_BAK)
+elif os.path.exists(_CFG):
+    os.remove(_CFG)
 print("ALL SETTINGS SMOKE TESTS PASSED")

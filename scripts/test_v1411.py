@@ -13,6 +13,9 @@
   G. Импорт любимых/плейлистов из старой установки (merge с дедупом)
   H. Рекомендации: Deezer related/чарт + iTunes-хвост
   I. i18n-полнота и версия
+  J. Жанры ленты: реестр FEED_GENRES (78 жанров, три маршрута:
+     Audius-тренды / категория HearThis / keyword-поиск), совместимость
+     старых конфигов, комбобокс ru/en, категорийная лента HearThis
 
 Запуск: DISPLAY=:99 python3 scripts/test_v1411.py
 """
@@ -541,6 +544,200 @@ check("I2 VERSION = 1.4.11", M.VERSION == "1.4.11", M.VERSION)
 src = open(os.path.join(PROJ, "main.py"), encoding="utf-8").read()
 check("I3 комбобокс: «Авто» первой строкой",
       'values=[self.t("src_auto_label")] +' in src)
+
+# ---------------------------------------------------------------- J. жанры ленты
+# Запрос пользователя: «у рекомендаций слишком мало жанров (существует
+# breakcore, dreamcore, hardtekk, hardbass, phonk и кучи других)».
+from recommendations import FEED_GENRES, FEED_GENRE_MAP, genre_routes
+
+
+class _AuG:
+    """Audius-стаб: пишет вызовы trending/search (underground не важен)."""
+
+    def __init__(self, trend=None, fail_trend=False, fail_search=False):
+        self.calls = []
+        self.trend = trend or [{"id": "t1", "source": "audius", "title": "T", "artist": "A"}]
+        self.fail_trend = fail_trend
+        self.fail_search = fail_search
+
+    def trending(self, genre=None, time_range="week", limit=24):
+        self.calls.append(("trending", genre))
+        if self.fail_trend:
+            raise RuntimeError("trend down")
+        return self.trend
+
+    def search(self, q, limit=24):
+        self.calls.append(("search", q))
+        if self.fail_search:
+            raise RuntimeError("search down")
+        return [{"id": "s1", "source": "audius", "title": q, "artist": "KW"}]
+
+    def underground(self, limit=8):
+        self.calls.append(("underground",))
+        return [{"id": "u1", "source": "audius", "title": "U", "artist": "B"}]
+
+
+class _HhG:
+    """HearThis-стаб: пишет вызовы category_feed."""
+
+    def __init__(self, fail=False, empty=False):
+        self.calls = []
+        self.fail = fail
+        self.empty = empty
+
+    def category_feed(self, slug, limit=24):
+        self.calls.append(("category", slug))
+        if self.fail:
+            raise RuntimeError("ht down")
+        if self.empty:
+            return []
+        return [{"id": "h1", "source": "hearthis", "title": "H", "artist": "C"}]
+
+
+vals = [v for v, *_ in FEED_GENRES]
+rus = [r for _, r, *_ in FEED_GENRES]
+check("J1 реестр: 78 значений, все уникальны (и ru-подписи тоже)",
+      len(vals) == len(set(vals)) == 78 and len(rus) == len(set(rus)), str(len(vals)))
+check("J1 реестр: у каждого жанра есть хотя бы один маршрут",
+      all(a or h or k for _, _, a, h, k in FEED_GENRES))
+old22 = ["Electronic", "Hip-Hop/Rap", "Techno", "House", "Deep House",
+         "Drum & Bass", "Dubstep", "Trap", "Lo-Fi", "Rock", "Pop", "Metal",
+         "Jazz", "Classical", "Ambient", "R&B/Soul", "Reggae", "Dance",
+         "Indie", "Synthwave", "Phonk"]
+check("J2 совместимость: все старые значения конфигов на месте",
+      all(v in FEED_GENRE_MAP for v in old22),
+      str([v for v in old22 if v not in FEED_GENRE_MAP]))
+need = ["Hardtekk", "Hardbass", "Breakcore", "Dreamcore", "Phonk",
+        "Nightcore", "Frenchcore", "Speedcore", "Hyperpop", "Vaporwave",
+        "Psytrance", "Hardcore", "IDM", "Dub Techno", "Melodic House & Techno"]
+check("J2 жанры из запроса пользователя присутствуют",
+      all(v in FEED_GENRE_MAP for v in need),
+      str([v for v in need if v not in FEED_GENRE_MAP]))
+check("J3 маршруты: Hardtekk=keyword, Breakcore=категория, Techno=Audius+HT",
+      genre_routes("Hardtekk") == (None, None, "hardtekk")
+      and genre_routes("Breakcore") == (None, "breakcore", "breakcore")
+      and genre_routes("Techno") == ("Techno", "techno", None),
+      str((genre_routes("Hardtekk"), genre_routes("Breakcore"), genre_routes("Techno"))))
+check("J3 неизвестный жанр -> прежнее поведение (audius-значение)",
+      genre_routes("FutureGenreX") == ("FutureGenreX", None, None))
+
+# Routing: Audius-жанр -> trending с enum-значением; HT-категория параллельно
+auj, hhj = _AuG(), _HhG()
+fj = RC.RecommendationsFeed(au_api=auj, hh_api=hhj)
+tj = fj.get_feed(genre="Techno", seeds=[])
+check("J4 Techno: trending(Audius) + category_feed(HearThis) оба позваны",
+      ("trending", "Techno") in auj.calls and ("category", "techno") in hhj.calls,
+      str((auj.calls, hhj.calls)))
+keysj = {(t.get("reason") or ("", ""))[0] for t in tj}
+check("J4 Techno: тренды и категория в ленте, чарт/андиграунд НЕ примешаны",
+      "trend" in keysj and "htcat" in keysj and "chart" not in keysj
+      and "underground" not in keysj, str(keysj))
+
+# Routing: HearThis-жанр без enum Audius — trending не дёргается вовсе
+auj2, hhj2 = _AuG(), _HhG()
+fj2 = RC.RecommendationsFeed(au_api=auj2, hh_api=hhj2)
+tj2 = fj2.get_feed(genre="Breakcore", seeds=[])
+check("J5 Breakcore: категория HearThis без запроса трендов Audius",
+      auj2.calls == [] and ("category", "breakcore") in hhj2.calls, str(auj2.calls))
+check("J5 Breakcore: keyword-спасение НЕ сработало (категория жива)",
+      not any(c[0] == "search" for c in auj2.calls))
+
+# Routing: keyword-жанр — поиск по слову, причина «Жанр: Hardtekk»
+auj3 = _AuG()
+fj3 = RC.RecommendationsFeed(au_api=auj3)
+tj3 = fj3.get_feed(genre="Hardtekk", seeds=[])
+check("J6 Hardtekk: единственный маршрут — поиск Audius по слову",
+      ("search", "hardtekk") in auj3.calls and not any(c[0] == "trending" for c in auj3.calls),
+      str(auj3.calls))
+check("J6 Hardtekk: причина genre с меткой жанра",
+      any((t.get("reason") or ("", "")) == ("genre", "Hardtekk") for t in tj3),
+      str({t.get("reason") for t in tj3}))
+
+# Routing: HT упал -> keyword-спасение подхватывает жанр
+auj4 = _AuG()
+fj4 = RC.RecommendationsFeed(au_api=auj4, hh_api=_HhG(fail=True))
+tj4 = fj4.get_feed(genre="Breakcore", seeds=[])
+check("J7 Breakcore при упавшем HearThis -> поиск Audius по слову",
+      ("search", "breakcore") in auj4.calls and len(tj4) > 0, str(auj4.calls))
+
+# Все жанры -> прежний путь: тренды + андиграунд
+auj5 = _AuG()
+fj5 = RC.RecommendationsFeed(au_api=auj5)
+tj5 = fj5.get_feed(genre="", seeds=[])
+check("J8 «Все жанры»: тренды И андиграунд возвращаются",
+      ("trending", None) in auj5.calls and ("underground",) in auj5.calls
+      and any((t.get("reason") or ("", ""))[0] == "underground" for t in tj5),
+      str(auj5.calls))
+
+# category_feed: форма запроса и парсинг (стаб _get)
+import hearthis_api as HH
+
+
+class _HHGet:
+    def __init__(self, *a, **k):
+        self.calls = []
+
+    def _get(self, endpoint, params=None, timeout=15):
+        self.calls.append((endpoint, params))
+        return [{"id": "77", "title": "Cat Song", "genre": "Breakcore",
+                 "duration": 214, "artwork_url": "http://a/b.jpg",
+                 "permalink_url": "https://hearthis.at/x/",
+                 "stream_url": "https://hearthis.at/listen/",
+                 "user": {"id": 5, "username": "CatDJ"}}]
+
+
+hhreal = HH.HearThisAPI()
+getstub = _HHGet()
+hhreal._get = getstub._get
+out = hhreal.category_feed("breakcore", limit=10)
+check("J9 category_feed: /feed/ c type=popular и слагом категории",
+      getstub.calls and getstub.calls[0][0] == "/feed/"
+      and getstub.calls[0][1].get("type") == "popular"
+      and getstub.calls[0][1].get("category") == "breakcore", str(getstub.calls))
+check("J9 category_feed: трек плеера с секундами и источником hearthis",
+      out and out[0]["id"] == "77" and out[0]["duration"] == 214
+      and out[0]["source"] == "hearthis" and out[0]["artist"] == "CatDJ", str(out[:1]))
+check("J9 category_feed: пустой слаг -> без запроса",
+      hhreal.category_feed("", limit=5) == [] and len(getstub.calls) == 1)
+big = hhreal.category_feed("techno", limit=999)
+check("J9 category_feed: лимит запрошен с капой API (50)",
+      getstub.calls[-1][1].get("count") == 50, str(getstub.calls[-1][1]))
+
+
+# Комбобокс main.py: ru/en подписи и обратная мапка
+class _GStub:
+    lang = "ru"
+
+    def t(self, key, *a):
+        d = M.I18N["ru"]
+        s = d.get(key, key)
+        return s.replace("{}", str(a[0])) if a else s
+
+
+class _GStubEn(_GStub):
+    lang = "en"
+
+    def t(self, key, *a):
+        d = M.I18N["en"]
+        s = d.get(key, key)
+        return s.replace("{}", str(a[0])) if a else s
+
+
+ru_vals = M.LRed._genre_values(_GStub())
+check("J10 комбобокс ru: «Все жанры» + подписи реестра",
+      ru_vals[0] == "Все жанры" and "Хардтек" in ru_vals and "Брейккор" in ru_vals,
+      str(len(ru_vals) - 1) + " жанров")
+check("J10 комбобокс ru: обратная мапка подписи в значение",
+      M.LRed._genre_value(_GStub(), "Хардтек") == "Hardtekk"
+      and M.LRed._genre_value(_GStub(), "Все жанры") == ""
+      and M.LRed._genre_label(_GStub(), "Hardtekk") == "Хардтек")
+en_vals = M.LRed._genre_values(_GStubEn())
+check("J10 комбобокс en: значение как подпись",
+      "Hardtekk" in en_vals and M.LRed._genre_value(_GStubEn(), "Hardtekk") == "Hardtekk")
+check("J11 _reason_text: htcat и жанровые причины локализованы",
+      M.LRed._reason_text(_GStub(), ("htcat", "")) == "Популярно на HearThis"
+      and M.LRed._reason_text(_GStub(), ("genre", "Hardtekk")) == "Жанр: Hardtekk"
+      and M.LRed._reason_text(_GStubEn(), ("genre", "Hardtekk")) == "Genre: Hardtekk")
 
 # ---------------------------------------------------------------- итог
 print("\n" + "=" * 60)

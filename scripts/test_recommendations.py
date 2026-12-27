@@ -29,7 +29,7 @@ os.environ["SDL_AUDIODRIVER"] = "dummy"
 
 import tkinter as tk
 import main as M
-from recommendations import RecommendationsFeed, FEED_TTL_SEC, MAX_SEEDS
+from recommendations import RecommendationsFeed, FEED_TTL_SEC, MAX_SEEDS, FEED_GENRES
 from audius_api import AudiusAPI
 
 PASS, FAIL = [], []
@@ -344,8 +344,8 @@ check("вкладка 4 подписана Плейлисты",
       mp.notebook.tab(3, "text") == mp.t("pl_tab").split(" ", 1)[-1],  # v1.4.2: без глифа
       mp.notebook.tab(3, "text"))
 check("кнопка обновить есть", getattr(mp, "rec_refresh_btn", None) is not None)
-check("комбобокс жанра: все жанры + 21",
-      len(mp.rec_genre_box.cget("values")) == 22,
+check("комбобокс жанра: все жанры + реестр FEED_GENRES",
+      len(mp.rec_genre_box.cget("values")) == 1 + len(FEED_GENRES),
       len(mp.rec_genre_box.cget("values")))
 check("комбобокс периода: 3 значения",
       len(mp.rec_time_box.cget("values")) == 3)

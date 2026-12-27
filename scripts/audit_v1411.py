@@ -310,6 +310,12 @@ _U.CACHE_DIR, _U.cleanup_cache = _real_cache, _real_cleanup
 # ---- F. Соук памяти: настоящее приложение под Xvfb
 print()
 print("--- F. Соук памяти (настоящее приложение, 30 итераций) ---")
+
+
+class _SoakSkipped(Exception):
+    """psutil недоступен — соук помечен WARN и пропущен (см. ниже)."""
+
+
 try:
     import requests
     from soundcloud_api import SoundCloudAPI
@@ -330,8 +336,21 @@ try:
                     "artwork_url": ""} for i in range(20)]
     from PIL import Image
 
-    import psutil
-    proc = psutil.Process(os.getpid())
+    # psutil — зависимость тестовых стендов, НЕ плеера (в requirements его
+    # нет): в бедном окружении соук честно помечается пропущенным (WARN),
+    # а не валит весь аудит
+    try:
+        import psutil
+        proc = psutil.Process(os.getpid())
+    except ImportError:
+        for _n in ("F1 соук: RSS вырос не более чем на 25 MB за 30 итераций",
+                   "F2 соук: кэш поиска держит капу 32",
+                   "F3 соук: потоки вернулись к базе (+/-3)",
+                   "F4 соук: файловые дескрипторы не утекают",
+                   "F5 соук: RSS стабилен по ходу (нет монотонного роста)",
+                   "F6 потребление: в простое плеер не грузит ядро (< 5%)"):
+            check(_n + " — пропущено: нет psutil (dep стендов, не плеера)", None)
+        raise _SoakSkipped()
 
     def sample():
         gc.collect()
@@ -401,6 +420,12 @@ try:
     check("F6 потребление: в простое плеер не грузит ядро (< 5%)",
           idle_cpu < 5.0, f"{idle_cpu:.1f}%")
     root.destroy()
+except _SoakSkipped:
+    try:
+        root.destroy()
+    except Exception:
+        pass
+    print("  соук пропущен: psutil недоступен (шесть WARN выше)")
 except Exception as e:
     import traceback
     traceback.print_exc()

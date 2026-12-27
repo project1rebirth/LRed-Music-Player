@@ -566,9 +566,10 @@ sample_it = {"wrapperType": "track", "trackId": 5, "trackName": "iT T", "artistN
              "artistId": 909253, "collectionName": "Album", "releaseDate": "2020-02-01",
              "primaryGenreName": "Rock", "trackTimeMillis": 150000, "artworkUrl100": "",
              "previewUrl": ""}
-it._fetch = lambda params: ({"results": [sample_it]} if "term" in params
-                            else {"results": [{"wrapperType": "artist", "artistName": "Jack Johnson"},
-                                              sample_it, sample_it]})
+# v1.4.11: _fetch знает endpoint (get_artist_songs ходит в /lookup)
+it._fetch = lambda params, endpoint=None: ({"results": [sample_it]} if "term" in params
+                                           else {"results": [{"wrapperType": "artist", "artistName": "Jack Johnson"},
+                                                             sample_it, sample_it]})
 res = it.search("q", limit=5)
 check("A/IT: search несёт artist_id", res and res[0].get("artist_id") == 909253, str(res)[:100])
 res = it.get_artist_songs(909253, limit=10)

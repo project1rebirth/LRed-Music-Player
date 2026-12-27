@@ -345,7 +345,7 @@ class TestMainPyIntegration(unittest.TestCase):
             self.assertIn(f'"{key}"', self.src)
 
     def test_version_bumped(self):
-        self.assertIn('VERSION = "1.4.10"', self.src)
+        self.assertIn('VERSION = "1.4.11"', self.src)
 
     def test_hook_in_download_track(self):
         with open(os.path.join(REPO, "youtube_api.py"), encoding="utf-8") as f:

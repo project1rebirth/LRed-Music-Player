@@ -210,6 +210,29 @@ class FavoritesManager:
                     return True
             return False
 
+    def merge_tracks(self, tracks):
+        """v1.4.11: влить треки из другой установки (импорт из старой версии).
+        Дедуп — тот же ключ (id, source): существующие не трогаем, новые
+        дописываем в конец. Возвращает (добавлено, пропущено-дублей).
+        Атомарность та же, что у add(): один save() на весь пакет."""
+        added = skipped = 0
+        with self._lock:
+            known = {self._key(t) for t in self._tracks}
+            for t in tracks or []:
+                clean = _normalize(t)
+                if not clean:
+                    continue
+                k = self._key(clean)
+                if k in known:
+                    skipped += 1
+                    continue
+                known.add(k)
+                self._tracks.append(clean)
+                added += 1
+        if added:
+            self.save()
+        return added, skipped
+
     def clear(self):
         with self._lock:
             self._tracks = []

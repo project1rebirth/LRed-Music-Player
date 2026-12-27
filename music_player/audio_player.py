@@ -1204,6 +1204,8 @@ class AudioPlayer:
         return [u if u.startswith("http") else urljoin(base_url, u) for u in segments]
 
     def _start_progress(self):
+        # v1.4.11: старый поток прогресса гасится поколением _gen в цикле
+        # _track_progress (без join — тот мог бы подвесить GUI на полсекунды).
         self._stop_progress.clear()
         self._progress_thread = threading.Thread(target=self._track_progress, args=(self._gen,), daemon=True)
         self._progress_thread.start()
@@ -1212,7 +1214,10 @@ class AudioPlayer:
         self._was_busy = False
         ended_naturally = False
         prev_raw = None  # v1.4.6: сырая позиция микшера — детект границы очереди
-        while not self._stop_progress.is_set():
+        # v1.4.11: gen == self._gen в условии — мгновенный повтор (replay_current)
+        # поднимает поколение, и старый поток тихо уходит на следующем же тике,
+        # не мешая новому (раньше два потока опрашивали один микшер)
+        while not self._stop_progress.is_set() and gen == self._gen:
             if self.is_playing and not self.is_paused:
                 if mixer.music.get_busy():
                     self._was_busy = True
@@ -1269,6 +1274,40 @@ class AudioPlayer:
                 self.on_track_end()
             except Exception as e:
                 log_error("on_track_end", e)
+
+    def replay_current(self):
+        """v1.4.11: мгновенный повтор уже загруженного файла (🔁 повтор трека).
+
+        mixer.music.play() перезапускает текущий стрим с нуля — без выгрузки,
+        без повторного EQ/ffprobe и без полного конвейера play_file. Раньше
+        повтор трека гонял весь путь заново (кэш-проверки, обработка, загрузка)
+        и между кругами стояла пауза — «словно песня перекачивается».
+        False = файл не загружен, вызывающий откатывается на play_track."""
+        if not self._current_file or not os.path.exists(self._current_file):
+            return False
+        try:
+            self._gen += 1               # колбэки и старый поток прогресса гаснут
+            self._queued_next = None
+            mixer.music.play()           # rewind + play того же стрима
+            self.position = 0
+            self._seek_offset = 0.0
+            self.last_played_seconds = 0.0
+            self._was_busy = True
+            self.is_playing = True
+            self.is_paused = False
+            self._protect_current()
+            self._start_progress()
+            log_info("[PLAY] Повтор трека (мгновенный, файл уже в микшере)")
+            return True
+        except Exception as e:
+            log_error("Replay", e)
+            return False
+
+    @property
+    def loaded_file(self):
+        """Файл, загруженный в микшер прямо сейчас (для бесшовного повтора
+        трека в gapless-очереди — тот же обработанный EQ файл, v1.4.11)."""
+        return self._current_file
 
     def pause(self):
         if not self.is_playing:

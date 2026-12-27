@@ -317,6 +317,11 @@ class FakePlayer:
         self.stopped = 0
         self.played = []
     def play_file(self, path, track): self.is_playing = True; self.played.append(("file", path)); return True
+    def replay_current(self):
+        # v1.4.11: мгновенный повтор — файл уже в микшере
+        self.is_playing = True
+        self.played.append(("replay", None))
+        return True
     def play_url(self, url, track, progress_callback=None, cancel_check=None):
         self.is_playing = True; self.played.append(("url", url)); return True
     def pause(self): self.is_paused = not self.is_paused
@@ -445,6 +450,8 @@ mp._ui_set_status = _orig_status
 pump()
 check("повтор: трек не сменился", mp.current_track_idx == 2)
 check("повтор: статус с 🔁", any("🔁" in s for s in _seen_status), str(_seen_status))
+check("повтор: мгновенный путь replay (v1.4.11, без перезагрузки)",
+      ("replay", None) in mp.player.played, str(mp.player.played[-2:]))
 check("повтор: кнопка подсвечена акцентом", mp.repeat_btn.cget("bg") == M.COLORS["accent"])
 mp.repeat_one = False
 mp._apply_repeat_btn()

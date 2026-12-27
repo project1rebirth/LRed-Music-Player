@@ -215,6 +215,52 @@ class PlaylistManager:
             self.save()
         return added
 
+    def merge_playlists(self, playlists):
+        """v1.4.11: влить плейлисты из другой установки (импорт старой версии).
+        Совпадение по ИМЕНИ (без учёта регистра): существующему дописываются
+        только отсутствующие пункты (ключ артист+название), новый создаётся
+        целиком. Возвращает (создано плейлистов, дописано пунктов, дубли).
+        Ничего не бросает — битые записи отбрасываются нормализацией."""
+        created = merged_entries = dup = 0
+        try:
+            for raw in playlists or []:
+                norm = _norm_playlist(raw)
+                if not norm or not norm.get("entries"):
+                    continue
+                name_l = norm["name"].lower()
+                target = None
+                with self._lock:
+                    for p in self._lists:
+                        if p["name"].lower() == name_l:
+                            target = p
+                            break
+                if target is None:
+                    pid = self.create(norm["name"], norm["entries"],
+                                      source=norm.get("source") or "import",
+                                      source_url=norm.get("source_url") or "")
+                    if pid:
+                        created += 1
+                    continue
+                # тот же плейлист уже есть — дописываем только новое
+                with self._lock:
+                    known = {(str(e.get("artist") or "").strip().lower(),
+                              str(e.get("title") or "").strip().lower())
+                             for e in target["entries"]}
+                    fresh = []
+                    for e in norm["entries"]:
+                        k = (str(e.get("artist") or "").strip().lower(),
+                             str(e.get("title") or "").strip().lower())
+                        if k in known:
+                            dup += 1
+                            continue
+                        known.add(k)
+                        fresh.append(e)
+                if fresh:
+                    merged_entries += self.add_entries(target["id"], fresh)
+        except Exception as e:
+            log_error("Импорт плейлистов: merge", e)
+        return created, merged_entries, dup
+
     def remove_entry(self, pl_id, entry_index):
         with self._lock:
             p = self.find(pl_id)

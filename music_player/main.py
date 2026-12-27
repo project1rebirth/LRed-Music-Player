@@ -148,7 +148,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.10"
+VERSION = "1.4.11"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -333,6 +333,7 @@ I18N = {
         "rec_count": "В ленте: {}",
         "rec_ok": "Лента обновлена: {}",
         "rec_reason_trend": "Тренд Audius", "rec_reason_underground": "Андиграунд Audius",
+        "rec_reason_chart": "Чарт Deezer",
         "rec_reason_similar": "Похоже на: {}",
         "tooltip_rec_refresh": "Обновить ленту рекомендаций",
         "search_placeholder": "Поиск...", "limit": "Лимит:", "meta": "Мета:",
@@ -350,6 +351,16 @@ I18N = {
         "confirm_clear": "Очистить весь список избранного?",
         "confirm_title": "Подтверждение",
         "searching": "Поиск {}: {} (limit={})...",
+        "searching_auto": "Поиск по ВСЕМ источникам: {} (limit={})...",
+        "src_auto_label": "Авто (все)",
+        "auto_search_note": "Авто: {} из {} источников",
+        "set_import_header": "Импорт из старой версии",
+        "set_import_btn": "📂 Импорт любимых и плейлистов...",
+        "set_import_hint": "Выбери папку старой установки LRed (или распакованной portable-версии): любимые и плейлисты вольются в текущую библиотеку, дубликаты пропустятся",
+        "import_pick_dir": "Папка старой версии LRed",
+        "import_done": "Импорт: ❤ +{} (дублей {}), плейлисты +{} (пунктов +{}, дублей {})",
+        "import_nothing": "В выбранной папке данных LRed не найдено (favorites.json / playlists.json)",
+        "import_bad_dir": "Не удалось прочитать выбранную папку",
         "results": "{}: {} треков | ♥:{} | Кэш: {} MB",
         "error_search": "Ошибка поиска {}",
         "error_source": "Неизвестный источник: {}",
@@ -407,6 +418,14 @@ I18N = {
         "queue_end_rec": "⤼ Очередь закончилась — рекомендация: {}",
         "loop_start": "⟲ Список по кругу — с начала",
         "repeat_one": "🔁 Повтор текущего трека",
+        "tooltip_repeat_off": "🔁 Повтор: выкл (клик — повторы/цикл/радио)",
+        "tooltip_repeat_one": "🔁 Повтор одного трека (клик — список по кругу)",
+        "tooltip_repeat_all": "🔁 Список по кругу (клик — радио)",
+        "tooltip_repeat_radio": "📡 Радио: по концу очереди плеер играет похожие треки (клик — выкл)",
+        "repeat_mode_off": "Повтор выключен",
+        "repeat_mode_one": "🔁 Повтор трека",
+        "repeat_mode_all": "🔁 Список по кругу",
+        "repeat_mode_radio": "📡 Радио: очередь продолжится похожими треками",
         "repeat_again": "🔁 Повтор: {}",
         "repeat_on": "🔁 Повтор трека включён",
         "repeat_off": "Повтор трека выключен",
@@ -658,6 +677,7 @@ I18N = {
         "rec_count": "{} in feed",
         "rec_ok": "Feed refreshed: {}",
         "rec_reason_trend": "Audius trending", "rec_reason_underground": "Audius underground",
+        "rec_reason_chart": "Deezer chart",
         "rec_reason_similar": "Similar to: {}",
         "tooltip_rec_refresh": "Refresh recommendations feed",
         "search_placeholder": "Search...", "limit": "Limit:", "meta": "Meta:",
@@ -675,6 +695,16 @@ I18N = {
         "confirm_clear": "Clear all favorites?",
         "confirm_title": "Confirm",
         "searching": "Searching {}: {} (limit={})...",
+        "searching_auto": "Searching ALL sources: {} (limit={})...",
+        "src_auto_label": "Auto (all)",
+        "auto_search_note": "Auto: {} from {} sources",
+        "set_import_header": "Import from an older version",
+        "set_import_btn": "📂 Import favorites & playlists...",
+        "set_import_hint": "Pick the folder of your old LRed install (or an extracted portable build): favorites and playlists merge into the current library, duplicates are skipped",
+        "import_pick_dir": "Old LRed folder",
+        "import_done": "Import: favorites +{} ({} dupes), playlists +{} (entries +{}, dupes {})",
+        "import_nothing": "No LRed data found in the selected folder (favorites.json / playlists.json)",
+        "import_bad_dir": "Could not read the selected folder",
         "results": "{}: {} tracks | ♥:{} | Cache: {} MB",
         "error_search": "Search error {}",
         "error_source": "Unknown source: {}",
@@ -732,6 +762,14 @@ I18N = {
         "queue_end_rec": "⤼ Queue ended — recommendation: {}",
         "loop_start": "⟲ Looping list from the start",
         "repeat_one": "Repeat current track",
+        "tooltip_repeat_off": "🔁 Repeat: off (click — repeat/loop/radio)",
+        "tooltip_repeat_one": "🔁 Repeat one track (click — loop the list)",
+        "tooltip_repeat_all": "🔁 Loop the list (click — radio)",
+        "tooltip_repeat_radio": "📡 Radio: when the queue ends, similar tracks keep playing (click — off)",
+        "repeat_mode_off": "Repeat off",
+        "repeat_mode_one": "🔁 Repeat track",
+        "repeat_mode_all": "🔁 Loop the list",
+        "repeat_mode_radio": "📡 Radio: queue continues with similar tracks",
         "repeat_again": "🔁 Repeating: {}",
         "repeat_on": "Track repeat ON",
         "repeat_off": "Track repeat OFF",
@@ -1136,8 +1174,10 @@ class LRed:
         # v1.4.5: опция «Авто-источник» — если трек не скачивается со своего
         # источника, плеер ищет ту же песню на другом и качает оттуда.
         self.auto_source = bool(qcfg.get("auto_source", True))
-        # v1.4.6 gapless (опция, по умолчанию выкл — аудио-поведение не меняется молча)
-        self.gapless_enabled = bool(self.config.get("playback", {}).get("gapless", False))
+        # v1.4.6 gapless (v1.4.11: по умолчанию ВКЛ для новых конфигов — пауза
+        # между скачанными треками была главной жалобой; у тех, кто явно
+        # сохранил выкл в ⚙, значение сохраняется)
+        self.gapless_enabled = bool(self.config.get("playback", {}).get("gapless", True))
         # v1.4.6 Last.fm: ключи автора + сессия пользователя из config.json
         _lfm = self.config.get("lastfm", {}) or {}
         self._lfm_api_key = str(_lfm.get("api_key", "") or "")
@@ -1259,7 +1299,8 @@ class LRed:
             cc_api=self.ccm_api,   # v1.3.25: фолбэк-поиск по имени артиста
         )
         # Лента рекомендаций (v1.3.21): сборщик с TTL-кэшом, API инъецируются
-        self.rec_feed = RecommendationsFeed(au_api=self.au_api, sc_api=self.sc_api, hh_api=self.hh_api)
+        self.rec_feed = RecommendationsFeed(au_api=self.au_api, sc_api=self.sc_api, hh_api=self.hh_api,
+                                            dz_api=self.dz_api, it_api=self.it_api)
         # Лимит дискового кэша из config.cache_limit_mb (v1.3.20: реально
         # работает — CacheManager подрезает audio+covers+lyrics по нему)
         self.cache_limit_mb = sync_cache_limit_from_config(self.config)
@@ -1809,9 +1850,12 @@ class LRed:
         top = self._reg(tk.Frame(search_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
         top.pack(fill=tk.X)
 
+        # v1.4.11: «Авто» — первая строка комбобокса: один запрос по ВСЕМ
+        # источникам сразу (параллельно, круглосменное слияние). Выбор
+        # конкретного источника — как раньше, поиск только в нём.
         self.source_var = tk.StringVar(value="SoundCloud")
         self.source_combo = ttk.Combobox(top, textvariable=self.source_var,
-                                         values=[name for name, _, _ in SOURCES],
+                                         values=[self.t("src_auto_label")] + [name for name, _, _ in SOURCES],
                                          width=12, state="readonly", font=(self.ui_family, 10), style="Custom.TCombobox")
         self.source_combo.pack(side=tk.LEFT, padx=(0, 6))
         self.source_combo.bind("<<ComboboxSelected>>", self._on_source_change)
@@ -2253,7 +2297,7 @@ class LRed:
         # подсвечено акцентом темы, перекраска на лету через _theme_ui_hooks
         self.repeat_btn = self._make_fa_btn(btn_row, "", self._toggle_repeat, icon="repeat", isize=23, padx=8, pady=8)
         self.repeat_btn.pack(side=tk.LEFT, padx=4)
-        self._add_tooltip(self.repeat_btn, "repeat_one")
+        self._add_tooltip(self.repeat_btn, "tooltip_repeat_off")
         self._theme_ui_hooks.append(self._apply_repeat_btn)
         self._apply_repeat_btn()
         # 🔀 перемешивание очереди (v1.3.29): подсветка активного состояния
@@ -3652,6 +3696,8 @@ class LRed:
             return self.t("rec_reason_similar", label) if label else self.t("rec_reason_trend")
         if key == "trend":
             return self.t("rec_reason_trend")
+        if key == "chart":
+            return self.t("rec_reason_chart")
         if key == "underground":
             return self.t("rec_reason_underground")
         return ""
@@ -3824,31 +3870,62 @@ class LRed:
             self._ctx_last_track = self._ctx_track_for(self.rec_tree, event)
             self.feed_context.post(event.x_root, event.y_root)
 
+    _REPEAT_MODES = ("off", "one", "all", "radio")
+
+    def _repeat_mode(self):
+        """Текущий режим кнопки 🔁 (v1.4.11): off | one | all | radio.
+        Выводится из флагов, а не хранится отдельно — галочки в ⚙ и кнопка
+        не могут разойтись: что выключено здесь, перечитается там."""
+        if self.repeat_one:
+            return "one"
+        if self.loop_enabled:
+            return "all"
+        if self.recommend_on_end:
+            return "radio"
+        return "off"
+
     def _toggle_repeat(self):
-        """🔁 Повтор текущего трека: пока включён, по окончании трек играет
-        заново и очередь стоит на месте. Состояние хранится в config.queue."""
-        self.repeat_one = not self.repeat_one
-        self.config.setdefault("queue", {})["repeat_one"] = self.repeat_one
+        """🔁 v1.4.11: цикл из 4 режимов — выкл → повтор трека (1) →
+        список по кругу → радио (по концу очередь живёт на похожих треках)
+        → выкл. Раньше кнопка умела только вкл/выкл повтора одного трека,
+        а цикл и рекомендации были спрятаны в ⚙."""
+        mode = self._repeat_mode()
+        nxt = self._REPEAT_MODES[(self._REPEAT_MODES.index(mode) + 1) % len(self._REPEAT_MODES)]
+        self.repeat_one = (nxt == "one")
+        self.loop_enabled = (nxt == "all")
+        self.recommend_on_end = (nxt == "radio")
+        q = self.config.setdefault("queue", {})
+        q["repeat_one"] = self.repeat_one
+        q["loop"] = self.loop_enabled
+        q["recommend_on_end"] = self.recommend_on_end
         save_config(self.config)
         self._apply_repeat_btn()
-        self._ui_set_status(self.t("repeat_on") if self.repeat_one else self.t("repeat_off"))
-        log_info(f"[PLAY] repeat_one={self.repeat_one}")
+        self._ui_set_status(self.t("repeat_mode_" + nxt))
+        log_info(f"[PLAY] repeat mode={nxt}")
 
     def _apply_repeat_btn(self):
-        """Подсветка кнопки 🔁: активная — акцентом темы. Хук в _theme_ui_hooks
-        перекрашивает её при смене темы на лету (по состоянию, не как play_btn)."""
+        """Подсветка и иконка кнопки 🔁 по режиму (v1.4.11): обычная петля —
+        выкл, петля с «1» — повтор трека, петля — список по кругу, антенна —
+        радио. Хук в _theme_ui_hooks перекрашивает её при смене темы на лету."""
         if not hasattr(self, "repeat_btn"):
             return
-        if self.repeat_one:
-            self.repeat_btn.configure(bg=COLORS["accent"], fg=COLORS["accent_fg"],
-                                      activebackground=COLORS["accent_hover"],
-                                      activeforeground=COLORS["accent_fg"])
-            self._set_vec_color(self.repeat_btn, "accent_fg")
-        else:
+        mode = self._repeat_mode()
+        icons = {"off": "repeat", "one": "repeat_one", "all": "repeat", "radio": "radio"}
+        try:
+            self.repeat_btn._vec_name = icons[mode]
+            self.repeat_btn._tooltip_key = "tooltip_repeat_" + mode
+        except Exception:
+            pass
+        if mode == "off":
             self.repeat_btn.configure(bg=COLORS["btn_bg"], fg=COLORS["fg"],
                                       activebackground=COLORS["btn_hover"],
                                       activeforeground=COLORS["fg"])
             self._set_vec_color(self.repeat_btn, "fg")
+        else:
+            self.repeat_btn.configure(bg=COLORS["accent"], fg=COLORS["accent_fg"],
+                                      activebackground=COLORS["accent_hover"],
+                                      activeforeground=COLORS["accent_fg"])
+            self._set_vec_color(self.repeat_btn, "accent_fg")
 
     # ============================================================
     # 🔀 ПЕРЕМЕШИВАНИЕ ОЧЕРЕДИ (v1.3.29)
@@ -4262,10 +4339,16 @@ class LRed:
         self._ui(self._advance_queue)
 
     def _advance_queue(self):
-        # 🔁 Повтор трека (v1.3.23): трек играет по кругу, очередь не двигается
+        # 🔁 Повтор трека (v1.3.23): трек играет по кругу, очередь не двигается.
+        # v1.4.11: мгновенный путь — mixer перезапускает УЖЕ загруженный файл
+        # (без кэш-проверок/EQ/ffprobe полного конвейера play_track): раньше
+        # каждый круг шёл заново и между повторами стояла пауза с ощущением
+        # «песня перекачивается».
         if self.repeat_one and 0 <= self.current_track_idx < len(self.current_results):
             self._ui_set_status(self.t("repeat_again").format(
                 self.current_results[self.current_track_idx].get("title", "")[:40]))
+            if self.player.replay_current():
+                return
             self.play_track(self.current_track_idx)
             return
         # 🔀 Перемешивание (v1.3.29): следующий — случайный из ещё не сыгранных;
@@ -4295,25 +4378,41 @@ class LRed:
             return
         if self.current_results and self.recommend_on_end:
             # Подбор рекомендации — сетевые запросы. В фоне, чтобы GUI не фризил.
+            # v1.4.11: сид — не только последний трек, а срез очереди (текущий,
+            # середина, первый): «радио любимого» звучит как любимое целиком,
+            # а не как бесконечное эхо последней песни.
             self._ui_set_status(self.t("queue_searching"))
-            base = self.current_results[self.current_track_idx] \
-                if 0 <= self.current_track_idx < len(self.current_results) else None
-            threading.Thread(target=self._recommend_worker_async, args=(base,), daemon=True).start()
+            bases = []
+            if 0 <= self.current_track_idx < len(self.current_results):
+                bases.append(self.current_results[self.current_track_idx])
+            if len(self.current_results) > 1:
+                mid = len(self.current_results) // 2
+                for extra in (self.current_results[mid], self.current_results[0]):
+                    if extra is not None and (not bases or self._track_key(extra) != self._track_key(bases[0])):
+                        bases.append(extra)
+            threading.Thread(target=self._recommend_worker_async, args=(bases,), daemon=True).start()
             return
         log_info("[PLAY] End of playlist")
         self.stop()
 
-    def _recommend_worker_async(self, base_track):
+    def _recommend_worker_async(self, base_tracks):
         """Фоновый подбор рекомендации после конца очереди (без фриза GUI).
-        При успехе сам запускает воспроизведение; при неудаче — stop."""
+        base_tracks: список сидов (v1.4.11 — срез очереди) или один трек
+        (старые вызовы). При успехе сам запускает воспроизведение;
+        при неудаче — stop."""
+        if isinstance(base_tracks, dict):
+            base_tracks = [base_tracks]
         rec = None
-        try:
-            if base_track:
-                cand = self._get_recommended(base_track)
+        for base in base_tracks or []:
+            if not base:
+                continue
+            try:
+                cand = self._get_recommended(base)
                 if cand and self._track_key(cand) not in self._failed_keys:
                     rec = cand
-        except Exception as e:
-            log_error("Recommend worker", e)
+                    break
+            except Exception as e:
+                log_error("Recommend worker", e)
         if rec is None:
             self._ui(self.stop)
             return
@@ -4360,6 +4459,73 @@ class LRed:
             oldest = next(iter(self._search_cache))
             self._search_cache.pop(oldest, None)
 
+    def _search_api_map(self):
+        """Имя источника из комбобокса -> API-объект (v1.4.11).
+        Строится из реестра SOURCES — единого места правды. Раньше здесь
+        лежал ручной словарь с ключом «YouTube», а в комбобоксе после
+        v1.4.8 источник называется «YouTube Music»: поиск по нему молча
+        возвращал пусто (api_map.get -> None)."""
+        by_key = {
+            "soundcloud": self.sc_api, "bandcamp": self.bc_api,
+            "youtube": self.yt_api, "deezer": self.dz_api,
+            "itunes": self.it_api, "audius": self.au_api,
+            "hearthis": self.hh_api, "ccmixter": self.ccm_api,
+        }
+        m = {disp: by_key[key] for disp, key, _ in SOURCES if key in by_key}
+        m["YouTube"] = self.yt_api   # старые сохранённые значения комбобокса
+        return m
+
+    def _search_auto(self, q, limit, seq, seq_p):
+        """v1.4.11: один запрос — ВСЕ источники параллельно, слияние
+        по кругу (round-robin): по строке от каждого, снова по кругу.
+        Дедуп тот же, что и в _show_results. Пустой ответ одного
+        источника не мешает остальным."""
+        from concurrent.futures import ThreadPoolExecutor
+        api_map = self._search_api_map()
+        pairs = [(disp, api_map[disp]) for disp, _, _ in SOURCES if api_map.get(disp)]
+
+        def one(_disp, api):
+            try:
+                return api.search(q, limit=limit) or []
+            except Exception as e:
+                log_error(f"Auto search {_disp}", e)
+                return []
+
+        with ThreadPoolExecutor(max_workers=len(pairs)) as ex:
+            results = list(ex.map(lambda p: one(*p), pairs))
+        if seq != self._search_seq or seq_p != self._play_seq:
+            return None
+        merged, seen, songs = [], set(), set()
+        queues = [list(r) for r in results]
+        ok_sources = sum(1 for q_ in queues if q_)
+        # круглосменное слияние: за один проход — по одной строке от каждого
+        # источника в порядке реестра SOURCES; дубликаты внутри прохода
+        # пропускаются без потери очереди источника
+        while queues and len(merged) < limit:
+            survivors, took_any = [], False
+            for q in queues:
+                while q and len(merged) < limit:
+                    t = q.pop(0)
+                    if not isinstance(t, dict):
+                        continue
+                    k = (t.get("source"), str(t.get("id"))) if t.get("id") else None
+                    sk = self._song_key(t) if hasattr(self, "_song_key") else None
+                    if (k and k in seen) or (sk and sk in songs):
+                        continue
+                    if k:
+                        seen.add(k)
+                    if sk:
+                        songs.add(sk)
+                    merged.append(t)
+                    took_any = True
+                    break          # по одному от источника за круг
+                if q:
+                    survivors.append(q)
+            queues = survivors
+            if not took_any:
+                break              # всё, что осталось, — дубликаты
+        return merged, ok_sources
+
     def do_search(self):
         # v1.4.1: прямой вызов (Enter / кнопка / F5) глушит висящий дебаунс
         # печати. Иначе через 600 мс рядом со «взрослым» поиском стартует
@@ -4394,22 +4560,31 @@ class LRed:
             log_info(f"Search cache hit: {src} '{q[:40]}' ({age}s old)")
             return
 
-        self.status_label.configure(text=self.t("searching", src, q, limit))
+        auto = (src == self.t("src_auto_label"))
+        if auto:
+            self.status_label.configure(text=self.t("searching_auto", q, limit))
+        else:
+            self.status_label.configure(text=self.t("searching", src, q, limit))
         self.root.update()
 
         # 2) Сеть: имя источника -> API. Реестр SOURCES — одна таблица
-        #    для комбобокса, бейджей и поиска.
-        api_map = {
-            "SoundCloud": self.sc_api, "Bandcamp": self.bc_api,
-            "YouTube": self.yt_api, "Deezer": self.dz_api,
-            "iTunes": self.it_api, "Audius": self.au_api,
-            "HearThis": self.hh_api, "ccMixter": self.ccm_api,
-        }
+        #    для комбобокса, бейджей и поиска (v1.4.11: api_map строится
+        #    из реестра — ручной словарь рассинхронизировался с комбобоксом
+        #    и молча ломал поиск по «YouTube Music»)
+        api_map = self._search_api_map()
 
         def thread():
             try:
-                api = api_map.get(src)
-                res = api.search(q, limit=limit) if api else []
+                if auto:
+                    # v1.4.11: все источники параллельно, слияние по кругу
+                    packed = self._search_auto(q, limit, seq, seq_p)
+                    if packed is None:
+                        return
+                    res, ok_sources = packed
+                else:
+                    api = api_map.get(src)
+                    res = api.search(q, limit=limit) if api else []
+                    ok_sources = 0
                 # v1.4.1: устаревший поиск НЕ встраивает ответ. Пока качался
                 # этот, пользователь уже запустил новый (Enter, смена запроса
                 # или источника) — старый ответ проигрывает новому, а не
@@ -4420,7 +4595,11 @@ class LRed:
                 # не должен держать источник «пустым» все 5 минут TTL
                 if res:
                     self._search_cache_put(self._search_cache_key(src, q, limit), res)
-                self._ui(lambda r=res: self._show_results(r, src))
+                def _show():
+                    self._show_results(res, src)
+                    if auto and res:
+                        self._ui_set_status(self.t("auto_search_note", len(res), ok_sources))
+                self._ui(_show)
             except Exception as e:
                 log_error(f"Search {src} error", e)
                 self._ui(lambda s=src: self.status_label.configure(text=self.t("error_search", s)))
@@ -4831,12 +5010,19 @@ class LRed:
     # ---------- GAPLESS (v1.4.6) ----------
     def _gapless_next_index(self):
         """Индекс следующего трека для предзагрузки gapless. Линейная очередь
-        и цикл. В перемешивании и на повторе трека — None (порядок заранее
-        неизвестен); конец очереди с рекомендациями — тоже None (рекомендация
-        подбирается только по факту конца)."""
-        if self.repeat_one or self.shuffle_mode:
+        и цикл. В перемешивании — None (порядок заранее неизвестен);
+        конец очереди с рекомендациями — тоже None (рекомендация подбирается
+        только по факту конца).
+        v1.4.11: повтор трека — ТЕКУЩИЙ индекс: в очередь ставится тот же
+        (уже обработанный EQ) файл, и повтор одного трека становится
+        бесшовным, без паузы между кругами."""
+        if self.shuffle_mode:
             return None
         if not self.current_results:
+            return None
+        if self.repeat_one:
+            if 0 <= self.current_track_idx < len(self.current_results):
+                return self.current_track_idx
             return None
         nxt = self.current_track_idx + 1
         if 0 <= nxt < len(self.current_results):
@@ -4859,17 +5045,38 @@ class LRed:
             if not (0 <= idx < len(results)):
                 return
             nxt = results[idx]
-            if self._track_key(nxt) in self._failed_keys:
-                return
-            path = self._pf_download_track(
-                nxt,
-                cancel_check=lambda: seq != self._play_seq or not self.gapless_enabled)
-            if not path or not os.path.exists(path):
-                return
+            if idx == self.current_track_idx:
+                # v1.4.11: бесшовный повтор трека — тот же файл, что уже в
+                # микшере (вместе с обработкой EQ); сеть не трогаем вовсе
+                path = self.player.loaded_file
+                if not path or not os.path.exists(path):
+                    return
+            else:
+                if self._track_key(nxt) in self._failed_keys:
+                    return
+                path = self._pf_download_track(
+                    nxt,
+                    cancel_check=lambda: seq != self._play_seq or not self.gapless_enabled)
+                if not path or not os.path.exists(path):
+                    return
             if seq != self._play_seq:
                 return
             if self.player.speed_enabled():
                 return  # за время скачивания включили Speed/Pitch — обычный переход
+            # v1.4.11: EQ — на предзагруженный файл. Раньше в очередь ставился
+            # сырой файл: первый трек играл с эквалайзером, а бесшовный
+            # следующий — без него (EQ применялся только при полном переходе).
+            # Обработка идёт в этом же фоновом потоке — ffmpeg не трогает GUI;
+            # кэш сигнатур _eq* делает повторные проходы мгновенными.
+            if idx != self.current_track_idx and self.player.eq_enabled:
+                try:
+                    eq_path = self.player.apply_eq(path)
+                    if eq_path and os.path.exists(eq_path):
+                        path = eq_path
+                except Exception as e:
+                    log_error("gapless prepare EQ", e)
+            if seq != self._play_seq or not self.gapless_enabled:
+                return
             # queue() зовём в GUI-потоке: микшер трогать из двух потоков не нужно
             self._ui(lambda p=path, t=dict(nxt): self.player.queue_next(p, t))
         except Exception as e:
@@ -7787,6 +7994,75 @@ class LRed:
             save_config(self.config)
             self._ui_set_status(self.t("status_layout", self.t(spec["name_key"])))
 
+    def _import_legacy_data(self):
+        """v1.4.11: импорт любимых и плейлистов из старой установки.
+
+        Сценарий: пользователь распаковал новый portable-билд в ДРУГУЮ папку
+        (или переустановил плеер) — favorites.json/playlists.json остались в
+        старой, и библиотека «пропала». Здесь: выбор папки -> чтение обоих
+        файлов (плюс _internal для one-dir-сборок и .bak-копий) -> merge
+        с дедупом -> обновление вкладок."""
+        from tkinter import filedialog, messagebox
+        folder = filedialog.askdirectory(title=self.t("import_pick_dir"),
+                                         parent=self.root)
+        if not folder:
+            return
+        # где в установке могут лежать данные: корень, _internal (PyInstaller
+        # one-dir), рядом с кодом (запуск из исходников)
+        candidates = [folder,
+                      os.path.join(folder, "_internal"),
+                      os.path.join(folder, "music_player")]
+
+        def read_json(name):
+            """Первый существующий валидный JSON между name и name.bak."""
+            for d in candidates:
+                for fn in (name, name + ".bak"):
+                    p = os.path.join(d, fn)
+                    if not os.path.isfile(p):
+                        continue
+                    try:
+                        with open(p, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                        if isinstance(data, (list, dict)):
+                            return data
+                    except Exception as e:
+                        log_error(f"Импорт: чтение {p}", e)
+            return None
+
+        try:
+            favs = read_json("favorites.json")
+            pls = read_json("playlists.json")
+        except Exception as e:
+            log_error("Импорт старой версии", e)
+            favs = pls = None
+        if favs is None and pls is None:
+            messagebox.showinfo("LRed", self.t("import_nothing"), parent=self.root)
+            return
+
+        fav_added = fav_dupe = pl_created = pl_entries = pl_dupe = 0
+        try:
+            if isinstance(favs, list):
+                fav_added, fav_dupe = self.fav_mgr.merge_tracks(favs)
+        except Exception as e:
+            log_error("Импорт: избранное", e)
+        try:
+            if isinstance(pls, list):
+                pl_created, pl_entries, pl_dupe = self.pl_mgr.merge_playlists(pls)
+        except Exception as e:
+            log_error("Импорт: плейлисты", e)
+
+        try:
+            self.refresh_favorites()
+            if hasattr(self, "refresh_playlists"):
+                self.refresh_playlists()
+            self._refresh_search_hearts()
+        except Exception as e:
+            log_error("Импорт: обновление вкладок", e)
+        msg = self.t("import_done", fav_added, fav_dupe, pl_created, pl_entries, pl_dupe)
+        self._ui_set_status(msg)
+        log_info("[IMPORT] " + msg)
+        messagebox.showinfo("LRed", msg, parent=self.root)
+
     def _open_settings(self):
 
         win = tk.Toplevel(self.root)
@@ -7841,6 +8117,22 @@ class LRed:
                    insertbackground=COLORS["fg"], relief=tk.FLAT,
                    font=(self.ui_family, 9)),
                    bg="bg_tertiary", fg="fg", buttonbackground="bg_tertiary", insertbackground="fg").pack(side=tk.LEFT)
+
+        # ===== Импорт из старой версии (v1.4.11) =====
+        dlg(tk.Label(win, text=self.t("set_import_header"), bg=COLORS["bg"], fg=COLORS["accent"],
+                 font=(self.ui_family, 10, "bold"), anchor="w"),
+                 bg="bg", fg="accent").pack(fill="x", padx=16, pady=(14, 4))
+        import_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        import_row.pack(fill="x", padx=16, pady=(0, 2))
+        dlg(tk.Button(import_row, text=self.t("set_import_btn"), command=self._import_legacy_data,
+                      bg=COLORS["btn_bg"], fg=COLORS["fg"], activebackground=COLORS["btn_hover"],
+                      activeforeground=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                      font=(self.ui_family, 9), padx=10, pady=4),
+            bg="btn_bg", fg="fg", activebackground="btn_hover",
+            activeforeground="fg").pack(side=tk.LEFT)
+        dlg(tk.Label(win, text=self.t("set_import_hint"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                 font=(self.ui_family, 8), anchor="w", wraplength=420, justify=tk.LEFT),
+                 bg="bg", fg="fg_secondary").pack(fill="x", padx=16, pady=(0, 4))
 
         # ===== YouTube и 18+ =====
         dlg(tk.Label(win, text=self.t("set_yt_header"), bg=COLORS["bg"], fg=COLORS["accent_yt"],

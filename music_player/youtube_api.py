@@ -365,6 +365,42 @@ def _ytm_hms_to_ms(ts):
     return (int(hh) * 3600 + int(mm) * 60 + int(ss)) * 1000
 
 
+# v1.4.11: InnerTube (дек-2026) убрал артиста из flexColumns песенных
+# строк — там осталось «Song • 5:02 • 3.1B plays». Настоящее имя живёт в
+# accessibility-лейбле кнопки play: «Play <title> - <artist>».
+_YTM_TYPE_WORDS = {
+    "song", "video", "album", "single", "ep", "mix", "playlist",
+    "station", "profile", "movie", "live", "audiobook", "podcast",
+    "episode", "trailer",
+}
+
+
+def _ytm_artist_from_accessibility(it, title):
+    """Артист из accessibility-лейбла «Play <title> - <artist>».
+    Лейбл есть у кнопки play в оверлее (v1.4.11 — см. _YTM_TYPE_WORDS).
+    Возврат: '' если не найдено."""
+    overlay = (it.get("overlay") or {}).get("musicItemThumbnailOverlayRenderer") or {}
+    play = ((overlay.get("content") or {}).get("musicPlayButtonRenderer") or {})
+    for key in ("accessibilityPlayData", "accessibilityPauseData"):
+        label = str((((play.get(key) or {}).get("accessibilityData") or {})
+                     .get("label")) or "").strip()
+        if not label or not title:
+            continue
+        # «Play <title> - <artist>» | «Pause <title> - <artist>»
+        for prefix in ("Play ", "Pause "):
+            if label.startswith(prefix):
+                label = label[len(prefix):]
+                break
+        if label.startswith(title):
+            rest = label[len(title):].strip()
+            for sep in (" - ", " – ", " — ", "-"):
+                if rest.startswith(sep):
+                    artist = rest[len(sep):].strip()
+                    if artist and artist.lower() not in _YTM_TYPE_WORDS:
+                        return artist
+    return ""
+
+
 def _ytm_item_to_track(it):
     """musicResponsiveListItemRenderer -> словарь трека плеера | None.
     Одним проходом собираем videoId, название, артиста с его каналом,
@@ -429,13 +465,23 @@ def _ytm_item_to_track(it):
             if dur_ms:
                 break
     if not artist:
+        # v1.4.11: сначала accessibility-лейбл — InnerTube отдаёт имя артиста
+        # только там («Play Title - Artist»); колонки песенных строк теперь
+        # это «Song • 5:02 • 3.1B plays» без имени и без UC-канала
+        artist = _ytm_artist_from_accessibility(it, title)
+    if not artist:
         # без канала: первый осмысленный run — не разделитель, не views/duration
+        # и не тип-лейбл («Song», «Video», «Album»… — см. _YTM_TYPE_WORDS:
+        # раньше «Song» прилетал в поле artist и ломал профиль артиста,
+        # который потом искал несуществующего исполнителя «Song»)
         for r in runs_of(1):
             txt = (r.get("text") or "").strip()
             if not txt or txt in ("•", "·", "-", "—"):
                 continue
             if _YTM_DUR.match(txt) or txt.endswith("views") \
                     or txt.endswith("plays") or txt.endswith("listening"):
+                continue
+            if txt.lower() in _YTM_TYPE_WORDS:
                 continue
             artist = txt
             break

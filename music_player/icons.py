@@ -301,6 +301,18 @@ def _vec_repeat(d, col):
     _poly(d, [(8.2, 12.6), (3.4, 16.2), (8.2, 19.8)], col)
 
 
+def _vec_repeat_one(d, col):
+    # v1.4.11: петля + цифра «1» — повтор ОДНОГО трека (как в Spotify).
+    # Верхняя линия укорочена, чтобы внутри петли встала цифра из линий.
+    _ln(d, [(5.0, 7.8), (13.6, 7.8)], 2.2, col)
+    _poly(d, [(12.8, 4.2), (17.6, 7.8), (12.8, 11.4)], col)
+    _ln(d, [(19.0, 16.2), (5.4, 16.2)], 2.2, col)
+    _poly(d, [(8.2, 12.6), (3.4, 16.2), (8.2, 19.8)], col)
+    _ln(d, [(10.4, 9.2), (12.0, 8.2)], 1.9, col)    # засечка единицы
+    _ln(d, [(12.0, 8.2), (12.0, 14.2)], 2.0, col)  # стебель
+    _ln(d, [(10.2, 14.2), (13.8, 14.2)], 2.0, col) # основание
+
+
 def _vec_shuffle(d, col):
     _ln(d, [(4.4, 7.4), (8.6, 7.4)], 2.1, col)
     _ln(d, [(8.6, 7.4), (15.2, 16.6)], 2.1, col)
@@ -505,6 +517,7 @@ _VEC_DRAW = {
     "rewind": _vec_rewind, "forward": _vec_forward, "search": _vec_search,
     "theme": _vec_theme, "lyrics": _vec_lyrics, "layout": _vec_layout,
     "rec_refresh": _vec_rec_refresh, "repeat": _vec_repeat,
+    "repeat_one": _vec_repeat_one,
     "shuffle": _vec_shuffle, "sleep": _vec_sleep, "eq": _vec_eq,
     "volume": _vec_volume, "fav_play_all": _vec_fav_play_all,
     "fav_del": _vec_fav_del, "fav_clear": _vec_fav_clear,

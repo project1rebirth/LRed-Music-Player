@@ -80,6 +80,54 @@ class DeezerAPI:
             log_error("Deezer: ошибка получения топа артиста", e)
             return []
 
+    def get_related_artists(self, artist_id, limit=6):
+        """Похожие артисты Deezer (рекомендации, v1.4.11).
+        /artist/{id}/related — публичный, без ключей. Идеальное сырьё для
+        «похоже на»: топ-треки родственных артистов — это честные
+        рекомендации, а не тот же артист."""
+        if not artist_id:
+            return []
+        try:
+            data = self._fetch(f"/artist/{artist_id}/related", {"limit": limit})
+            if not data or not data.get("data"):
+                return []
+            out = []
+            for a in data["data"][:limit]:
+                if a.get("id") and a.get("name"):
+                    out.append({"id": a["id"], "name": str(a["name"]),
+                                "picture": a.get("picture_big") or a.get("picture", "")})
+            return out
+        except Exception as e:
+            log_error("Deezer: похожие артисты", e)
+            return []
+
+    def get_chart(self, limit=20):
+        """Глобальный чарт Deezer (лента рекомендаций, v1.4.11).
+        /chart/0/tracks — публичный. Гео-блоки региона тихо превращаются
+        в пустой ответ — лента добирается трендами Audius."""
+        try:
+            data = self._fetch("/chart/0/tracks", {"limit": limit})
+            if not data or not data.get("data"):
+                return []
+            tracks = []
+            for t in data["data"][:limit]:
+                tracks.append({
+                    "id": str(t.get("id")),
+                    "title": t.get("title", "Unknown"),
+                    "artist": t.get("artist", {}).get("name", "Unknown"),
+                    "artist_id": t.get("artist", {}).get("id"),
+                    "album": t.get("album", {}).get("title", ""),
+                    "duration": (t.get("duration") or 0) * 1000,
+                    "duration_str": self._fmt(t.get("duration") or 0),
+                    "artwork_url": t.get("album", {}).get("cover_big") or t.get("album", {}).get("cover", ""),
+                    "preview_url": t.get("preview", ""),
+                    "source": "deezer",
+                })
+            return tracks
+        except Exception as e:
+            log_error("Deezer: чарт", e)
+            return []
+
     def get_stream_url(self, track_id):
         """Возвращает preview URL (30-секундный MP3). Полный stream требует OAuth."""
         if not track_id:

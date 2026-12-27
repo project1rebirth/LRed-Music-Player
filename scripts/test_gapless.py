@@ -324,7 +324,9 @@ check("B3.3 конец без цикла -> None", m3._gapless_next_index() is N
 m3.loop_enabled = True
 m3.current_track_idx = 0
 m3.repeat_one = True
-check("B3.4 повтор трека -> None", m3._gapless_next_index() is None)
+# v1.4.11: повтор трека — ТЕКУЩИЙ индекс (в очередь gapless ставится тот же
+# файл, повтор одного трека бесшовен)
+check("B3.4 повтор трека -> текущий индекс (бесшовный круг)", m3._gapless_next_index() == 0)
 m3.repeat_one = False
 m3.shuffle_mode = True
 check("B3.5 перемешивание -> None", m3._gapless_next_index() is None)

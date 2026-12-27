@@ -16,16 +16,20 @@ class iTunesAPI:
     BASE = "https://itunes.apple.com/search"
     LOOKUP = "https://itunes.apple.com/lookup"
 
-    def _fetch(self, params):
+    def _fetch(self, params, endpoint=None):
+        """GET к iTunes API. endpoint: BASE (поиск по term) | LOOKUP
+        (v1.4.11: поиск по id — раньше get_artist_songs отправлял id в
+        /search, тот игнорировал чужой параметр и возвращал пусто,
+        профиль артиста всегда падал в фолбэк-поиск по имени)."""
         try:
-            url = self.BASE + "?" + urllib.parse.urlencode(params)
+            url = (endpoint or self.BASE) + "?" + urllib.parse.urlencode(params)
             req = urllib.request.Request(url, headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             })
             with urllib.request.urlopen(req, timeout=12) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except Exception as e:
-            log_error(f"iTunes search: {e}")
+            log_error(f"iTunes fetch: {e}")
             return None
 
     # --- АУДИО: поиск треков ---
@@ -69,7 +73,9 @@ class iTunesAPI:
         if not artist_id:
             return []
         try:
-            data = self._fetch({"id": artist_id, "entity": "song", "limit": limit})
+            # v1.4.11: /lookup, а не /search — см. _fetch
+            data = self._fetch({"id": artist_id, "entity": "song", "limit": limit},
+                               endpoint=self.LOOKUP)
             if not data or not data.get("results"):
                 return []
             tracks = []

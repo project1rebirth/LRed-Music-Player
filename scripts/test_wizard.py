@@ -30,7 +30,7 @@ os.environ["SDL_AUDIODRIVER"] = "dummy"
 import tkinter as tk
 import themes
 import wizard
-from themes import COLORS, THEME_ORDER
+from themes import COLORS, THEME_ORDER, THEMES
 
 PASS, FAIL = [], []
 
@@ -76,6 +76,39 @@ check("кнопка Назад disabled на шаге 1", str(w.btn_back.cget("s
 check("RU-тексты по умолчанию", w.btn_next.cget("text") == "Далее →",
       w.btn_next.cget("text"))
 
+# --- v1.4.12: мастер красится СРАЗУ при построении (баг v1.3.20–1.4.11:
+# _dereg только регистрировал цвета — окно до первого клика оставалось в
+# дефолтных серых цветах Tk, см. wizard_theme.png прошлых релизов) ---
+check("стартовая покраска: фон окна = теме", w.root.cget("bg") == COLORS["bg"],
+      f'{w.root.cget("bg")} != {COLORS["bg"]}')
+check("стартовая покраска: «Далее» в акценте", w.btn_next.cget("bg") == COLORS["accent"],
+      w.btn_next.cget("bg"))
+check("стартовая покраска: сайдбар = bg_secondary",
+      w.root.winfo_children()[0].cget("bg") == COLORS["bg_secondary"],
+      w.root.winfo_children()[0].cget("bg"))
+check("v1.4.12: окно центрировано (не в (0,0) на большом экране)",
+      w.root.winfo_x() > 0 or w.root.winfo_screenwidth() <= 800,
+      f"x={w.root.winfo_x()} screen={w.root.winfo_screenwidth()}")
+_sel = w.theme_key
+check("v1.4.12: обводка выбранной темы = её акцент",
+      w._theme_cards[_sel].cget("highlightbackground") == THEMES[_sel]["accent"],
+      w._theme_cards[_sel].cget("highlightbackground"))
+check("v1.4.12: обводка НЕ выбранной = border",
+      w._theme_cards["cyber"].cget("highlightbackground") == THEMES["cyber"]["border"],
+      w._theme_cards["cyber"].cget("highlightbackground"))
+check("v1.4.12: ✓ на выбранной теме",
+      w._theme_name_labels[_sel].cget("text").startswith("✓"),
+      w._theme_name_labels[_sel].cget("text"))
+check("v1.4.12: имя выбранной темы в цвете акцента",
+      w._theme_name_labels[_sel].cget("fg") == THEMES[_sel]["accent"])
+check("v1.4.12: hover-обводка = fg_secondary темы",
+      (w._card_hover("snow")(None),
+       w._theme_cards["snow"].cget("highlightbackground") == THEMES["snow"]["fg_secondary"])[1],
+      w._theme_cards["snow"].cget("highlightbackground"))
+w._card_hover(None)(None)
+check("v1.4.12: Enter навешен (Далее/Готово с клавиатуры)", bool(w.root.bind("<Return>")))
+check("v1.4.12: ←/→ навешены", bool(w.root.bind("<Left>")) and bool(w.root.bind("<Right>")))
+
 # --- живой предпросмотр темы ---
 w._card_click("cyber")(None)
 root.update()
@@ -84,6 +117,12 @@ check("предпросмотр: accent стал кислотно-зелёным
 check("предпросмотр: фон окна перекрасился", w.root.cget("bg") == "#070b09",
       w.root.cget("bg"))
 check("selection сменился", w.theme_key == "cyber")
+# v1.4.12: маркер выбора переезжает на cyber
+check("v1.4.12: ✓ переехал на cyber", w._theme_name_labels["cyber"].cget("text").startswith("✓"))
+check("v1.4.12: у dark больше нет ✓", not w._theme_name_labels["dark"].cget("text").startswith("✓"))
+check("v1.4.12: обводка cyber = её акцент",
+      w._theme_cards["cyber"].cget("highlightbackground") == THEMES["cyber"]["accent"],
+      w._theme_cards["cyber"].cget("highlightbackground"))
 
 # --- шаг 2: язык ---
 w._next(); root.update()
@@ -104,6 +143,8 @@ w._next(); root.update()
 check("шаг 3 активен", w.step == 2)
 check("на шаге 3 кнопка «Готово»", w.btn_next.cget("text") == "Готово ✓",
       w.btn_next.cget("text"))
+check("v1.4.12: строка итога на шаге 3", w._t3_summary.cget("text") ==
+      "Ваш выбор: тема «Киберпанк», язык русский.", w._t3_summary.cget("text"))
 w.var_cache.set(1234)
 w.var_keep.set(False)
 w._next()

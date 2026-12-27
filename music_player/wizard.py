@@ -60,6 +60,7 @@ WIZ = {
         "t3_icons": "Эмодзи-иконки (выкл. — простые символы)",
         "t3_cache": "Лимит кэша (МБ):",
         "t3_keep": "Хранить аудио-кэш между запусками (быстрый повтор треков)",
+        "t3_summary": "Ваш выбор: тема «{}», язык {}.",
         "t3_note": "Все 8 источников музыки (SoundCloud, Bandcamp, YouTube,\nDeezer, iTunes, Audius, HearThis, ccMixter) работают без\nключей. Если SoundCloud когда-нибудь попросит client_id —\nон вставляется в ⚙ настройках. Приятного прослушивания!",
     },
     "en": {
@@ -81,6 +82,7 @@ WIZ = {
         "t3_icons": "Emoji icons (off — plain symbols)",
         "t3_cache": "Cache limit (MB):",
         "t3_keep": "Keep audio cache between launches (instant replays)",
+        "t3_summary": "Your choice: {} theme, {} language.",
         "t3_note": "All 8 music sources (SoundCloud, Bandcamp, YouTube,\nDeezer, iTunes, Audius, HearThis, ccMixter) work without\nAPI keys. If SoundCloud ever asks for a client_id — paste\nit in ⚙ settings. Enjoy the music!",
     },
 }
@@ -106,10 +108,26 @@ class SetupWizard:
         self.step = 0            # индекс текущего шага
         self.finished = False    # «Готово» vs «Отмена/крестик»
         self._theme_ui_hooks = []  # рамки карточек тем (перекраска на предпросмотре)
+        self._hover_key = None   # карточка темы под курсором (v1.4.12)
+        self._hover_lang = None  # языковая карточка под курсором (v1.4.12)
 
         apply_theme(self.theme_key)
         self._themed = []        # [(widget, {опция: роль})] — живая перекраска
-        self._dereg = lambda w, **spec: self._themed.append((w, spec)) or w
+
+        def _dereg(w, **spec):
+            # v1.4.12: красим СРАЗУ при регистрации. Раньше lambda только
+            # регистрировала виджет, и до первого клика по карточке темы
+            # (запускающего _repaint) всё окно оставалось в дефолтных серых
+            # цветах Tk — «серый мастер с чёрными плашками» на первом запуске
+            # (ср. docs/screenshots/wizard_theme.png до и после v1.4.12).
+            try:
+                w.configure(**{k: COLORS[v] for k, v in spec.items()})
+            except tk.TclError:
+                pass
+            self._themed.append((w, spec))
+            return w
+
+        self._dereg = _dereg
 
         self.ui_family = ui_family(root)
         self.flag_font = load_font(root, size=26, emoji=True)
@@ -135,6 +153,14 @@ class SetupWizard:
         r.title(self.L("title"))
         r.geometry("780x500")
         r.resizable(False, False)
+        # v1.4.12: центрируем окно на экране (Tk по умолчанию оставляет
+        # позицию на усмотрение WM — окно часто рождается в углу)
+        try:
+            r.update_idletasks()
+            _sw, _sh = r.winfo_screenwidth(), r.winfo_screenheight()
+            r.geometry(f"780x500+{max(0, (_sw - 780) // 2)}+{max(0, (_sh - 500) // 2 - 24)}")
+        except Exception:
+            pass
         try:
             r.attributes("-topmost", True)
             r.lift()
@@ -220,6 +246,11 @@ class SetupWizard:
 
         r.protocol("WM_DELETE_WINDOW", self._cancel)
         r.bind("<Escape>", lambda _e: self._cancel())
+        # v1.4.12: клавиатура — Enter/→ = «Далее/Готово», ← = «Назад»
+        r.bind("<Return>", lambda _e: self._next())
+        r.bind("<KP_Enter>", lambda _e: self._next())
+        r.bind("<Right>", lambda _e: self._next())
+        r.bind("<Left>", lambda _e: self._back())
 
         self._hover(self.btn_back, "btn_bg", "btn_hover")
         self._hover(self.btn_cancel, "btn_bg", "btn_hover")
@@ -279,14 +310,42 @@ class SetupWizard:
             self._theme_name_labels[key] = nm
             self._theme_cards[key] = card
             card.bind("<Button-1>", self._card_click(key))
+            card.bind("<Enter>", self._card_hover(key))
+            card.bind("<Leave>", self._card_hover(None))
 
-        def _rings():
-            for k, c in self._theme_cards.items():
-                ring = COLORS["fg"] if k == self.theme_key else THEMES[k]["border"]
-                c.configure(highlightbackground=ring, highlightcolor=ring)
-        self._theme_ui_hooks.append(_rings)
-        _rings()
+        self._theme_ui_hooks.append(self._paint_theme_cards)
+        self._paint_theme_cards()
         return f
+
+    def _card_hover(self, key):
+        def handler(_e):
+            self._hover_key = key
+            self._paint_theme_cards()
+            return None
+        return handler
+
+    def _paint_theme_cards(self):
+        """Обводки и подписи карточек тем. v1.4.12: выбранная тема — обводка
+        СВОИМ акцентом и «✓ Имя» цветом акцента (раньше у всех был одинаковый
+        белый ободок COLORS["fg"]), курсор — светлая нейтральная обводка,
+        остальные — их border."""
+        hover = getattr(self, "_hover_key", None)
+        for k, c in self._theme_cards.items():
+            if k == self.theme_key:
+                ring = THEMES[k]["accent"]
+            elif k == hover:
+                ring = THEMES[k]["fg_secondary"]
+            else:
+                ring = THEMES[k]["border"]
+            try:
+                c.configure(highlightbackground=ring, highlightcolor=ring)
+                label = self._theme_label(k)
+                self._theme_name_labels[k].configure(
+                    text=("✓ " + label) if k == self.theme_key else label,
+                    fg=THEMES[k]["accent"] if k == self.theme_key
+                    else THEMES[k]["fg_secondary"])
+            except tk.TclError:
+                pass
 
     def _theme_label(self, key):
         # Названия тем дублируются строками мастера, чтобы не тянуть I18N из main
@@ -350,14 +409,35 @@ class SetupWizard:
             sb.pack(pady=(2, 0))
             self._lang_cards[key] = (card, nm, sb)
             card.bind("<Button-1>", self._lang_click(key))
+            card.bind("<Enter>", self._lang_hover(key))
+            card.bind("<Leave>", self._lang_hover(None))
 
-        def _rings2():
-            for k, (c, _nm, _sb) in self._lang_cards.items():
-                ring = COLORS["accent"] if k == self.lang else COLORS["border"]
-                c.configure(highlightbackground=ring, highlightcolor=ring)
-        self._theme_ui_hooks.append(_rings2)
-        _rings2()
+        self._theme_ui_hooks.append(self._paint_lang_cards)
+        self._paint_lang_cards()
         return f
+
+    def _lang_hover(self, key):
+        def handler(_e):
+            self._hover_lang = key
+            self._paint_lang_cards()
+            return None
+        return handler
+
+    def _paint_lang_cards(self):
+        """Обводка языковых карточек: выбранная — акцент, курсор — светлый
+        нейтральный (v1.4.12), остальные — border."""
+        hover = getattr(self, "_hover_lang", None)
+        for k, (c, _nm, _sb) in self._lang_cards.items():
+            if k == self.lang:
+                ring = COLORS["accent"]
+            elif k == hover:
+                ring = COLORS["fg_secondary"]
+            else:
+                ring = COLORS["border"]
+            try:
+                c.configure(highlightbackground=ring, highlightcolor=ring)
+            except tk.TclError:
+                pass
 
     def _lang_click(self, key):
         def handler(_e):
@@ -413,6 +493,12 @@ class SetupWizard:
                                     bg="bg", fg="fg", selectcolor="bg_tertiary",
                                     activebackground="bg", activeforeground="fg")
         self.chk_keep.pack(fill="x", pady=(6, 3))
+
+        # v1.4.12: строка итога — на последнем шаге видно, что сохранится
+        self._t3_summary = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                                     font=(self.ui_family, 10), anchor="w", justify="left"),
+                                     bg="bg", fg="fg_secondary")
+        self._t3_summary.pack(anchor="w", pady=(10, 0))
 
         self._t3_note = self._dereg(tk.Label(f, text="", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
                                     font=(self.ui_family, 9), anchor="w", justify="left"),
@@ -534,9 +620,15 @@ class SetupWizard:
         self._t3_cache.configure(text=self.L("t3_cache"))
         self.chk_keep.configure(text=self.L("t3_keep"))
         self._t3_note.configure(text=self.L("t3_note"))
-        # Названия тем на карточках (перекрашиваются под язык)
-        for key, nm in self._theme_name_labels.items():
-            nm.configure(text=self._theme_label(key))
+        # Названия тем на карточках (под язык) + ✓/обводки выбранной (v1.4.12)
+        self._paint_theme_cards()
+        self._paint_lang_cards()
+        # строка итога на шаге 3 (v1.4.12)
+        if hasattr(self, "_t3_summary"):
+            self._t3_summary.configure(text=self.L("t3_summary").format(
+                self._theme_label(self.theme_key),
+                {"ru": {"ru": "русский", "en": "English"},
+                 "en": {"ru": "Russian", "en": "English"}}[self.lang][self.lang]))
         # подписи языковых карточек
         for k, (_c, nm, sb) in self._lang_cards.items():
             nm.configure(text="Русский" if k == "ru" else "English")

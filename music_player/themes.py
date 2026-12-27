@@ -202,19 +202,21 @@ THEMES = {
         "btn_bg": "#e9f0f7", "btn_hover": "#dee9f3", "btn_active": "#d1e0ec",
         "progress_bg": "#e2eaf3", "progress_fill": "#2f6cac", "zebra": "#f5f8fc",
     },
-    # 12. Мандариновая — хвоя и мандарины: глубокая тёмно-зелёная с
-    #     мандариновым акцентом (главные цвета русского Нового года)
+    # 12. Мандариновая — «кожура и листик» (v1.4.12): тёмный тёплый фон цвета
+    #     мандариновой кожуры, акцент — сочная мякоть, зелёный «листик» в
+    #     прогресс-баре. Раньше была тёмно-зелёной с оранжевым акцентом и
+    #     терялась между «Лесом» и «Гирляндой» — теперь тема читается однозначно.
     "mandarin": {
-        "bg": "#0d1f18", "bg_secondary": "#142b21", "bg_tertiary": "#1d3a2c",
-        "fg": "#eef7f0", "fg_secondary": "#92b7a2",
-        "accent": "#ff9a2e", "accent_fg": "#261503", "accent_hover": "#ffae4f",
+        "bg": "#1c1207", "bg_secondary": "#271a0e", "bg_tertiary": "#362512",
+        "fg": "#fff2df", "fg_secondary": "#d5ae86",
+        "accent": "#ff9d2e", "accent_fg": "#2b1603", "accent_hover": "#ffb457",
         "accent_bc": "#4fc3f7", "accent_yt": "#ff6b6b", "accent_dz": "#b8e986",
         "accent_it": "#f78ac1", "accent_au": "#a48dff",
         "accent_hh": "#f26284", "accent_cc": "#62c89a",
-        "border": "#2f5342", "hover": "#1a3226",
-        "selection": "#2f5a45", "selection_fg": "#eef7f0",
-        "btn_bg": "#16291f", "btn_hover": "#1c362a", "btn_active": "#234434",
-        "progress_bg": "#1d3a2c", "progress_fill": "#ff9a2e", "zebra": "#112619",
+        "border": "#4c3a20", "hover": "#31230f",
+        "selection": "#33583d", "selection_fg": "#eef7ee",
+        "btn_bg": "#241809", "btn_hover": "#2f2211", "btn_active": "#3c2c17",
+        "progress_bg": "#362512", "progress_fill": "#7fc75f", "zebra": "#221609",
     },
     # 13. Новогодняя ночь — глубокий индиго с серебряным акцентом и золотом
     #     курантов в прогресс-баре: бой часов, шары и глянец ёлочных игрушек

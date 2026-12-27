@@ -65,6 +65,8 @@ Main window in the Cyberpunk theme: ![Cyberpunk](docs/screenshots/main_cyber.png
 
 New Year 2026: the Garland theme (one of 5 new holiday themes): ![Garland](docs/screenshots/main_garland.png)
 
+The Tangerine theme (v1.4.12): warm peel, juicy accent and a leaf in the progress bar: ![Tangerine](docs/screenshots/main_mandarin.png)
+
 ## Features
 
 - **Search "Auto (all)" + honest artist names in YouTube Music (v1.4.11)** — the source combo box gained an "Auto" entry: one query hits all 8 sources in parallel and merges the results round-robin (one row per source, cycle after cycle, deduplicated). Picking a specific source still searches only that source. Two long-standing bugs fixed on the way: search by "YouTube Music" silently returned nothing (stale internal API map), and YouTube Music rows showed "Song" as the artist (YouTube moved artist names into accessibility labels — the parser reads them from there now, so artist profiles work again). iTunes artist profiles also work for the first time (the lookup request went to the wrong endpoint since 2022).

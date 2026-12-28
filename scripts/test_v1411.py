@@ -231,6 +231,10 @@ appT._repeat_mode = M.LRed._repeat_mode.__get__(appT)
 appT._REPEAT_MODES = M.LRed._REPEAT_MODES
 appT._toggle_repeat = M.LRed._toggle_repeat.__get__(appT)
 appT._ui_set_status = lambda *a, **k: None
+# v1.4.12: смена режима обязана пересобирать gapless-очередь (иначе SDL
+# сыграет старый queued-файл). Стаб-счётчик вместо реальной пересборки.
+_rebuild_calls = {"n": 0}
+appT._rebuild_gapless_queue = lambda: _rebuild_calls.__setitem__("n", _rebuild_calls["n"] + 1)
 appT.t = lambda k, *a: k
 import copy as _copy
 _saved = []
@@ -251,6 +255,9 @@ check("D6 кнопка 🔁 пишет все три флага в config.queue 
       _q3.get("repeat_one") is False and _q3.get("loop") is False
       and _q3.get("recommend_on_end") is True
       and _saved[-1].get("queue", {}).get("recommend_on_end") is False, str(_q3))
+# v1.4.12: каждый из 4 кликов 🔁 пересобирает gapless-очередь (4 toggles)
+check("D6.1 кнопка 🔁 пересобирает gapless-очередь при каждом клике",
+      _rebuild_calls["n"] == 4, str(_rebuild_calls["n"]))
 
 appG = _App()
 appG.current_results = [{"id": i} for i in range(3)]
@@ -316,6 +323,7 @@ q_calls = []
 class _PStub:
     loaded_file = None
     _current_file = None
+    current_track = None  # v1.4.12: метаданные повтора берутся из играющего трека
 
     def speed_enabled(self):
         return False
@@ -326,7 +334,10 @@ class _PStub:
 
 appF = _App()
 appF.gapless_enabled = True
-appF.current_results = [{"id": "x", "source": "soundcloud", "title": "T"}]
+# v1.4.12 регресс «скип после смены поиска»: в results[0] — ЧУЖОЙ трек нового
+# поиска, а играет старый (id x). Метаданные повтора должны прийти из
+# player.current_track, а не из results[idx].
+appF.current_results = [{"id": "new_search_stranger", "source": "soundcloud", "title": "Stranger"}]
 appF.current_track_idx = 0
 appF.repeat_one = True
 appF.shuffle_mode = False
@@ -339,12 +350,16 @@ same_file = os.path.join(tmp, "same.mp3")
 open(same_file, "wb").write(b"x" * 200000)
 appF.player.loaded_file = same_file
 appF.player._current_file = same_file
+appF.player.current_track = {"id": "x", "source": "soundcloud", "title": "T"}
 appF._ui = lambda fn: fn()
 appF._gapless_next_index = M.LRed._gapless_next_index.__get__(appF)
 appF._pf_download_track = lambda *a, **k: (_ for _ in ()).throw(AssertionError("сеть!"))
 M.LRed._gapless_prepare_next(appF, {"id": "x"}, 1)
 check("F1 gapless: повтор трека ставит ТОт же файл без сети",
       q_calls and q_calls[-1][0] == same_file, str(q_calls[-1:] if q_calls else None))
+check("F1.1 v1.4.12 метаданные повтора — играющий трек, а не results[idx]",
+      q_calls and q_calls[-1][1].get("id") == "x",
+      str(q_calls[-1:] if q_calls else None))
 
 # следующий трек + EQ: предзагрузка должна прогнать EQ и поставить обработанный
 q_calls.clear()

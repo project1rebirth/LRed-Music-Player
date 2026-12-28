@@ -7,6 +7,12 @@ v1.4.0: Скорость/Тон (Nightcore / Slowed+Reverb) через asetrate+
 (пайплайн поверх EQ, живая подмена файла с сохранением позиции), масштабирование
 позиции в исходный таймлайн трека и prefetch_url — скачивание БЕЗ воспроизведения
 (предзагрузчик следующего трека, v1.4.0).
+v1.4.12: бесшовный луп без скипов — зеркало SDL-очереди (_sdl_queue_pending:
+queue() ставит, load/unload/stop и потребление границы гасят; mixer.music.play()
+очередь НЕ сбрасывает — проверено стендами), провал busy=False при живой очереди
+— окно ожидания 3 с, а не «конец трека» (глитч-рестарт на каждом круге),
+replay_current восстанавливает маркер очереди, rebuild_queue_for_mode — пересборка
+очереди под новый режим повтора без потери позиции.
 """
 import os
 import re
@@ -25,6 +31,12 @@ from utils import log_info, log_error, cleanup_cache, CANCELLED, safe_id
 # воспроизведения не нужны. Дополнительно это экономит старт exe-сборки.
 _FFMPEG_LOCK = threading.Lock()
 _FFMPEG_RESOLVED = None
+
+# v1.4.12: окно ожидания запуска queued-файла, когда опрос поймал провал
+# busy=False на границе очереди. SDL на реальных бэкендах (WASAPI/Pulse)
+# меняет файл через end-хук — провал может длиться несколько тиков опроса.
+# 3 с — с запасом на GC/GUI-фриз; дольше — очередь реально мёртвая.
+_QUEUE_GAP_GRACE_S = 3.0
 
 
 def get_ffmpeg_exe():
@@ -145,12 +157,18 @@ class AudioPlayer:
         # Сбрасывается в начале каждого play_file/play_url/stop и при смене
         # файла микшером (детект в _track_progress).
         self._queued_next = None
-        # Граница очереди: сброс mixer.get_pos() при busy=True. Пользовательский
-        # seek тоже даёт скачок позиции — отсекаем окном после seek().
-        self._seek_guard_until = 0.0
+        # v1.4.12: SDL-очередь НЕ видна снаружи (pygame не даёт «ун queue»),
+        # поэтому держим зеркало: True = в микшере сидит queued-файл.
+        # Стенды v1.4.12: очередь переживает mixer.music.play() (Mix_PlayMusic
+        # не сбрасывает next-music) и стирается load()/unload()/stop().
+        # Зеркало нужно replay_current() — без него повтор терял цепь лупа.
+        self._sdl_queue_pending = False
         # Сколько секунд ТЕКУЩЕГО трека реально прозвучало (для скробблинга
         # Last.fm и истории): заполняется в _track_progress на границе/конце.
         self.last_played_seconds = 0.0
+        # Граница очереди: сброс mixer.get_pos() при busy=True. Пользовательский
+        # seek тоже даёт скачок позиции — отсекаем окном после seek().
+        self._seek_guard_until = 0.0
         # Файл БЕЗ EQ (исходник кэша): живая смена EQ подменяет его за играющий
         # файл без перекачки из сети.
         self._current_original = None
@@ -434,6 +452,8 @@ class AudioPlayer:
             self.position = 0
         except:
             pass
+        # v1.4.12: unload() стирает queued-файл SDL
+        self._sdl_queue_pending = False
         self._current_file = None
         self._unprotect_current()
 
@@ -445,6 +465,8 @@ class AudioPlayer:
         try:
             mixer.music.load(file_path)
             mixer.music.play()
+            # v1.4.12: load() стирает queued-файл SDL — зеркало очереди гасим
+            self._sdl_queue_pending = False
             return True
         except Exception as e:
             log_error(f"[PLAY] pygame не смог загрузить {os.path.basename(file_path)}: {e}")
@@ -609,6 +631,7 @@ class AudioPlayer:
             except Exception:
                 duration = 0
             self._queued_next = (file_path, dict(track_info or {}), duration)
+            self._sdl_queue_pending = True  # v1.4.12: зеркало SDL-очереди
             log_info(f"[GAPLESS] очередь: {os.path.basename(file_path)}")
             return True
         except Exception as e:
@@ -1217,12 +1240,14 @@ class AudioPlayer:
         self._was_busy = False
         ended_naturally = False
         prev_raw = None  # v1.4.6: сырая позиция микшера — детект границы очереди
+        gap_since = None  # v1.4.12: момент первого busy=False при живой очереди
         # v1.4.11: gen == self._gen в условии — мгновенный повтор (replay_current)
         # поднимает поколение, и старый поток тихо уходит на следующем же тике,
         # не мешая новому (раньше два потока опрашивали один микшер)
         while not self._stop_progress.is_set() and gen == self._gen:
             if self.is_playing and not self.is_paused:
                 if mixer.music.get_busy():
+                    gap_since = None
                     self._was_busy = True
                     raw = mixer.music.get_pos()  # мс без учёта скорости
                     # v1.4.6 gapless: резкий сброс get_pos() при busy=True —
@@ -1233,6 +1258,7 @@ class AudioPlayer:
                             and time.time() >= self._seek_guard_until):
                         qpath, qinfo, qdur = self._queued_next
                         self._queued_next = None
+                        self._sdl_queue_pending = False  # v1.4.12: очередь потреблена
                         # сколько прозвучало предыдущего трека (сырое время в его
                         # собственном темпе — скорость тут всегда 1, gapless
                         # ставится только без эффектов)
@@ -1259,6 +1285,26 @@ class AudioPlayer:
                     # Музыка не играет, но флаг is_playing ещё стоит и это не пауза —
                     # трек завершился сам. _was_busy отсекает паузу до старта и паузу.
                     if self._was_busy:
+                        # v1.4.12 FIX «loop скипается»: на границе очереди SDL-mixer
+                        # даёт короткий провал busy=False (end-хук -> запуск queued
+                        # файла) — на реальных аудио-бэкендах он дольше одного тика
+                        # опроса. Объявлять «конец трека» в этот момент нельзя:
+                        # on_track_end перезапускал песню посреди бесшовного перехода
+                        # (слышимый глитч), а при неудаче replay гнал полный конвейер
+                        # заново. Ждём: миксер сам заведёт файл из очереди, и на
+                        # следующем тике сработает штатный детект перехода выше.
+                        if self._queued_next is not None:
+                            if gap_since is None:
+                                gap_since = time.time()
+                            if time.time() - gap_since < _QUEUE_GAP_GRACE_S:
+                                time.sleep(0.05)
+                                continue
+                            # очередь так и не завелась за окно — считаем честным
+                            # концом и гасим зеркала, чтобы не зациклить ожидание
+                            log_info("[GAPLESS] queued-файл не завёлся за окно ожидания — конец трека")
+                            self._queued_next = None
+                            self._sdl_queue_pending = False
+                            gap_since = None
                         self.is_playing = False
                         self.is_paused = False
                         if self._queued_next is None:
@@ -1285,19 +1331,29 @@ class AudioPlayer:
         без повторного EQ/ffprobe и без полного конвейера play_file. Раньше
         повтор трека гонял весь путь заново (кэш-проверки, обработка, загрузка)
         и между кругами стояла пауза — «словно песня перекачивается».
-        False = файл не загружен, вызывающий откатывается на play_track."""
+        False = файл не загружен, вызывающий откатывается на play_track.
+        v1.4.12: play() НЕ сбрасывает queued-файл SDL (стенд: Mix_PlayMusic
+        оставляет next-music висеть), поэтому если очередь была — маркер
+        восстанавливается, иначе цепь бесшовного повтора терялась: SDL заводил
+        queued-файл «молча», детект перехода его не видел, а следующий конец
+        трека объявлялся концом очереди (скип/стоп через несколько повторений)."""
         if not self._current_file or not os.path.exists(self._current_file):
             return False
         try:
             self._gen += 1               # колбэки и старый поток прогресса гаснут
-            self._queued_next = None
-            mixer.music.play()           # rewind + play того же стрима
+            mixer.music.play()           # rewind + play того же стрима (очередь SDL живёт)
             self.position = 0
             self._seek_offset = 0.0
             self.last_played_seconds = 0.0
             self._was_busy = True
             self.is_playing = True
             self.is_paused = False
+            # v1.4.12: очередь в SDL осталась (play() её не трогает) — восстанавливаем
+            # python-маркер под тот же файл, чтобы детект границы продолжил цепь
+            if self._sdl_queue_pending and self._queued_next is None:
+                self._queued_next = (self._current_file,
+                                     dict(self.current_track or {}),
+                                     self.duration or 0)
             self._protect_current()
             self._start_progress()
             log_info("[PLAY] Повтор трека (мгновенный, файл уже в микшере)")
@@ -1311,6 +1367,65 @@ class AudioPlayer:
         """Файл, загруженный в микшер прямо сейчас (для бесшовного повтора
         трека в gapless-очереди — тот же обработанный EQ файл, v1.4.11)."""
         return self._current_file
+
+    def rebuild_queue_for_mode(self, queue_path=None, queue_info=None):
+        """v1.4.12: пересобрать очередь gapless БЕЗ потери позиции.
+
+        Зачем: queued-файл SDL не заменить без перезагрузки микшера
+        (Mix_PlayMusic его даже не сбрасывает). Если пользователь сменил режим
+        повтора в середине трека, а очередь уже стояла — по концу трека SDL
+        честно завёл бы СТАРЫЙ файл: «🔁 повтор трека» играл следующий трек
+        списка («песня скипается»), и наоборот.
+
+        Как: stop -> unload -> load(тот же файл) -> play(start=pos) ->
+        queue(новый файл). Подмена ~ десятки мс, ухо слышит только нулевой
+        щелчок; позиция сохраняется через play(start=). Пауза восстанавливается.
+        """
+        try:
+            cur = self._current_file
+            if not cur or not os.path.exists(cur):
+                return False
+            pos = self.get_position()
+            was_paused = self.is_paused
+            self._gen += 1                  # старый поток прогресса гаснет
+            self._queued_next = None
+            self._sdl_queue_pending = False
+            mixer.music.stop()
+            mixer.music.unload()
+            mixer.music.load(cur)
+            mixer.music.play(start=max(0.0, pos))
+            if queue_path and os.path.exists(queue_path):
+                try:
+                    mixer.music.queue(queue_path)
+                    try:
+                        dur = self._get_duration(queue_path, queue_info or {})
+                    except Exception:
+                        dur = 0
+                    self._queued_next = (queue_path, dict(queue_info or {}), dur)
+                    self._sdl_queue_pending = True
+                except Exception as e:
+                    log_error("rebuild queue", e)
+                    self._queued_next = None
+                    self._sdl_queue_pending = False
+            # play(start=) обнуляет get_pos() — как после seek(): окно отсекает
+            # ложный детект «перехода очереди» на следующем тике
+            self._seek_guard_until = time.time() + 1.0
+            self._seek_offset = 0.0
+            self.position = pos
+            self._was_busy = True
+            self.is_playing = True
+            self.is_paused = False
+            if was_paused:
+                mixer.music.pause()
+                self.is_paused = True
+            self._protect_current()
+            self._start_progress()
+            log_info(f"[GAPLESS] очередь пересобрана: "
+                     f"{os.path.basename(queue_path) if queue_path else '—'} (pos={pos:.1f}s)")
+            return True
+        except Exception as e:
+            log_error("rebuild_queue_for_mode", e)
+            return False
 
     def pause(self):
         if not self.is_playing:
@@ -1331,6 +1446,7 @@ class AudioPlayer:
         try:
             self._stop_progress.set()
             self._queued_next = None  # v1.4.6: очередь gapless умирает вместе с воспроизведением
+            self._sdl_queue_pending = False  # v1.4.12: unload() стирает её и в SDL
             mixer.music.stop()
             mixer.music.unload()
             self.is_playing = False

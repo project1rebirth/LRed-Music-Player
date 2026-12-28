@@ -3933,6 +3933,54 @@ class LRed:
         self._apply_repeat_btn()
         self._ui_set_status(self.t("repeat_mode_" + nxt))
         log_info(f"[PLAY] repeat mode={nxt}")
+        # v1.4.12 FIX «песня скипается после смены режима»: queued-файл SDL не
+        # сбрасывается сам (даже play() его не трогает) — без пересборки по
+        # концу трека сыграл бы СТАРЫЙ queued-файл, и «повтор трека» уводил
+        # на следующий трек списка (а включённый список играл тот же)
+        self._rebuild_gapless_queue()
+
+    def _rebuild_gapless_queue(self):
+        """v1.4.12: очередь gapless под новый режим повтора, без потери позиции.
+        Пересборка нужна только когда queued-файл не совпадает с желаемым:
+        для 🔁 повтор трека это текущий файл, для остальных — очередь под
+        следующий трек ставит фоновый _gapless_prepare_next."""
+        try:
+            p = self.player
+            if not p.is_playing or not self.gapless_enabled or p.speed_enabled():
+                return
+            pending_path = None
+            if getattr(p, "_sdl_queue_pending", False) and p._queued_next:
+                pending_path = p._queued_next[0]
+            if self.repeat_one:
+                desired = p.loaded_file
+                if desired and os.path.exists(desired):
+                    if pending_path and os.path.exists(pending_path) and pending_path == desired:
+                        return  # очередь уже правильная — не дёргаем микшер
+                    p.rebuild_queue_for_mode(desired, dict(p.current_track or {}))
+                else:
+                    # очередь с чужим/мертвым файлом — гасим без пересборки звука:
+                    # чистая очередь невозможна без stop/load, а файл пропал —
+                    # пусть луп идёт через play_track по факту конца
+                    if pending_path:
+                        p.rebuild_queue_for_mode(None)
+            elif pending_path:
+                # режим сменили с повтора на список/радио/выкл: queued-тот же-файл
+                # больше не нужен — снимаем его и запускаем обычную подготовку
+                p.rebuild_queue_for_mode(None)
+            self._kick_gapless_prepare()
+        except Exception as e:
+            log_error("rebuild gapless queue", e)
+
+    def _kick_gapless_prepare(self):
+        """v1.4.12: фоновая подготовка следующего файла очереди вне смены трека
+        (после смены режима повтора/цикла). Внутри _gapless_prepare_next сама
+        видит занятую очередь и тихо выходит — гонок нет."""
+        try:
+            threading.Thread(target=self._gapless_prepare_next,
+                             args=(dict(self.player.current_track or {}), self._play_seq),
+                             daemon=True).start()
+        except Exception as e:
+            log_error("kick gapless prepare", e)
 
     def _apply_repeat_btn(self):
         """Подсветка и иконка кнопки 🔁 по режиму (v1.4.11): обычная петля —
@@ -4375,12 +4423,15 @@ class LRed:
         # (без кэш-проверок/EQ/ffprobe полного конвейера play_track): раньше
         # каждый круг шёл заново и между повторами стояла пауза с ощущением
         # «песня перекачивается».
-        if self.repeat_one and 0 <= self.current_track_idx < len(self.current_results):
+        # v1.4.12: ветка больше не зависит от bounds current_track_idx —
+        # после смены поиска старый индекс молча выводил луп на чужой трек.
+        if self.repeat_one:
+            cur = self.player.current_track or {}
             self._ui_set_status(self.t("repeat_again").format(
-                self.current_results[self.current_track_idx].get("title", "")[:40]))
+                str(cur.get("title", ""))[:40]))
             if self.player.replay_current():
                 return
-            self.play_track(self.current_track_idx)
+            self._repeat_replay_full()
             return
         # 🔀 Перемешивание (v1.3.29): следующий — случайный из ещё не сыгранных;
         # весь список пройден — по кругу в новом порядке (если цикл включён)
@@ -4425,6 +4476,28 @@ class LRed:
             return
         log_info("[PLAY] End of playlist")
         self.stop()
+
+    def _repeat_replay_full(self):
+        """v1.4.12: полный конвейер повтора, когда мгновенный replay_current не
+        удался (файл вытеснен из кэша / микшер пуст). Играем РЕАЛЬНО играющий
+        трек — по ключу в текущей очереди, а не по устаревшему индексу: после
+        смены поиска старый current_track_idx указывал на чужую строку, и
+        «повтор трека» запускал другой трек."""
+        track = dict(self.player.current_track or {})
+        if not track:
+            if 0 <= self.current_track_idx < len(self.current_results):
+                self.play_track(self.current_track_idx)
+            return
+        key = self._track_key(track)
+        for i, t in enumerate(self.current_results or []):
+            if self._track_key(t) == key:
+                self.current_track_idx = i
+                self.play_track(i)
+                return
+        # трека в очереди нет (поиск сменился) — добавим в конец и играем:
+        # плеер и так его играет, строка лишь отражает факт
+        self.current_results = list(self.current_results or []) + [track]
+        self.play_track(len(self.current_results) - 1)
 
     def _recommend_worker_async(self, base_tracks):
         """Фоновый подбор рекомендации после конца очереди (без фриза GUI).
@@ -5083,6 +5156,10 @@ class LRed:
                 path = self.player.loaded_file
                 if not path or not os.path.exists(path):
                     return
+                # v1.4.12 FIX «скип в карточке»: метаданные — РЕАЛЬНО играющий
+                # трек, а не results[idx]. После смены поиска results[idx] —
+                # уже чужая строка, и повтор показывал бы её карточкой/историей
+                nxt = self.player.current_track or nxt
             else:
                 if self._track_key(nxt) in self._failed_keys:
                     return
@@ -8705,6 +8782,10 @@ class LRed:
                 self.fallback_limit = max(1, min(10, int(var_limit.get())))
             except Exception:
                 self.fallback_limit = MAX_FALLBACK_DEPTH
+            # v1.4.12: галка «Зацикливать список» меняет режим повтора как
+            # кнопка 🔁 — queued-файл SDL тоже нужно пересобрать (иначе по
+            # концу трека сыграет старый queued-файл, «песня скипается»)
+            mode_before = (self.repeat_one, self.loop_enabled)
             self.config["queue"] = {
                 "loop": self.loop_enabled,
                 "repeat_one": self.repeat_one,  # 🔁 кнопка повтора — не затирается при сохранении ⚙
@@ -8774,6 +8855,11 @@ class LRed:
             get_cache_manager().set_limit(self.cache_limit_mb)
             get_cache_manager().cleanup(force=True)  # новый лимит применяем сразу
             save_config(self.config)
+            # v1.4.12: режим повтора сменился галкой цикла — пересобираем
+            # queued-файл SDL (та же логика, что у кнопки 🔁)
+            if (self.repeat_one, self.loop_enabled) != mode_before:
+                self._rebuild_gapless_queue()
+                self._apply_repeat_btn()
             # SoundCloud client_id — перепроверяем в фоне ПОСЛЕ сохранения конфига
             sc_cid = var_sc_cid.get().strip()
             if sc_cid != self.sc_cid_manual:

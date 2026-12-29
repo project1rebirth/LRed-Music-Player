@@ -64,6 +64,12 @@ check(I.ui_family(root) == fake_before, "семейство не изменил�
 fam_a = "DejaVu Sans" if "DejaVu Sans" in fams else fams[0]
 fam_b = next((f for f in fams if f != fam_a), None)
 check(fam_b is not None, "в системе есть второе семейство для переключения: %s" % fam_b)
+# авто-подбор может сам упать в fam_a (минимальные системы без Noto: CI-раннер
+# даёт Tk только DejaVu) — тогда «перекрасился» неотличим от «не тронул» и
+# проверка живой смены ложно валится. Для смены берём семейство, отличное от авто.
+if fam_a == auto:
+    fam_a, fam_b = fam_b, fam_a
+    print("FONTS NOTE: авто-подбор = %s — для смены применяем %s" % (auto, fam_a))
 
 # ===== 3. ui_font: общие именованные шрифты — один объект на ключ =====
 f9 = I.ui_font(9)

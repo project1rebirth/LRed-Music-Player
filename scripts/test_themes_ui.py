@@ -219,8 +219,9 @@ mp._open_settings()
 pump(0.4)
 check("настройки: окно открылось", getattr(mp, "_dialog_themed", None) is not None)
 chips = getattr(mp, "_settings_chips", None)
-check("настройки: все чипы тем (по len(THEME_ORDER), v1.4.11 — 14 в двух рядах)",
-      isinstance(chips, dict) and len(chips) == len(THEME_ORDER),
+check("настройки: чипы 14 встроенных + «Своя» (v1.4.13)",
+      isinstance(chips, dict) and len(chips) == len(THEME_ORDER) + 1
+      and "custom" in chips,
       str(type(chips)) + str(len(chips) if chips else 0))
 if chips:
     # v1.4.11: чипы переносятся по 7 на ряд — все видны, ни один не обрезан

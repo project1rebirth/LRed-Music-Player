@@ -113,7 +113,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from utils import (log_info, log_error, load_config, save_config, get_cache_size_mb,
                    sync_cache_limit_from_config, get_cache_manager,
-                   get_cache_path, download_image_urllib, safe_id)
+                   get_cache_path, download_image_urllib, safe_id, APP_DIR)
 from soundcloud_api import SoundCloudAPI
 from bandcamp_api import BandcampAPI
 from youtube_api import YouTubeAPI, normalize_chapters
@@ -137,7 +137,32 @@ from icons import (load_font, build_icons, ui_family, ui_font, set_user_font,
 # COLORS — ЖИВОЙ словарь текущей темы, единственный экземпляр лежит в themes.py
 # (импорт объекта, а не копия: apply_theme() мутирует его, и все видят новую палитру).
 from themes import (THEMES, THEME_ORDER, apply_theme, is_valid_theme, next_theme,
-                    BRAND_COLORS, COLORS)
+                    BRAND_COLORS, COLORS, CUSTOM_KEY, CUSTOM_PALETTE,
+                    set_custom_palette, clear_custom_palette, validate_theme)
+import wallpaper as WP
+
+# Группы редактируемых цветов «Своей темы» (⚙ → «Настроить свою тему и фон...»):
+# сервисные бейджи (accent_bc/yt/dz/it/au/hh/cc) пользователь не трогает —
+# они приходят от базовой темы, где уже приспособлены для текста.
+CUSTOM_GROUPS = (
+    ("cust_group_bg", ("bg", "bg_secondary", "bg_tertiary", "zebra")),
+    ("cust_group_text", ("fg", "fg_secondary")),
+    ("cust_group_accent", ("accent", "accent_fg", "accent_hover", "progress_fill")),
+    ("cust_group_panels", ("border", "hover", "selection", "selection_fg",
+                           "btn_bg", "btn_hover", "btn_active", "progress_bg")),
+)
+# Палитра-заглушка карточки/чипа «Своя», когда пользователь ещё ничего не собрал
+CUSTOM_PLACEHOLDER = {
+    "bg": "#20242c", "bg_secondary": "#2a2f3a", "bg_tertiary": "#343b48",
+    "fg": "#f1f1f1", "fg_secondary": "#9aa2b1",
+    "accent": "#7b61ff", "accent_fg": "#101014", "accent_hover": "#8f76ff",
+    "accent_dz": "#b8e986", "accent_bc": "#4fc3f7", "accent_it": "#f78ac1",
+    "accent_au": "#a48dff", "accent_hh": "#f26284", "accent_cc": "#62c89a",
+    "border": "#3a4150", "hover": "#2e3440",
+    "selection": "#3c4356", "selection_fg": "#f1f1f1",
+    "btn_bg": "#2a2f3a", "btn_hover": "#343b48", "btn_active": "#3e4656",
+    "progress_bg": "#2a2f3a", "progress_fill": "#7b61ff", "zebra": "#242936",
+}
 
 # Консоль Windows (cp1251/cp866) не умеет печатать é и прочие не-ASCII символы:
 # любой print с названием трека падал с UnicodeEncodeError ('charmap' codec
@@ -495,10 +520,34 @@ I18N = {
         "theme_garland": "Гирлянда", "theme_candycane": "Палочка-конфета",
         "theme_snow": "Снежная", "theme_mandarin": "Мандариновая",
         "theme_nynight": "Новогодняя ночь",
+        "theme_custom": "Своя",
         "theme_changed": "Тема: {}",
         "theme_picker_title": "Выбор темы",
         "theme_hint": "Клик — предпросмотр • Двойной клик — применить • Ctrl+T — следующая",
         "tooltip_theme": "Выбрать тему (Ctrl+T — следующая)",
+        "cust_open_editor": "Настроить свою тему и фон...",
+        "cust_title": "Своя тема и фон",
+        "cust_base": "База:",
+        "cust_take_base": "Взять за основу",
+        "cust_group_bg": "Фоны",
+        "cust_group_text": "Текст",
+        "cust_group_accent": "Акцент",
+        "cust_group_panels": "Панели и границы",
+        "cust_contrast_ok": "Контраст: всё читабельно",
+        "cust_contrast_warn": "Контраст: {}",
+        "cust_wallpaper": "Фоновая картинка",
+        "cust_wp_none": "не выбрана",
+        "cust_wp_choose": "Файл...",
+        "cust_wp_clear": "Убрать",
+        "cust_wp_mode": "Режим:",
+        "wp_cover": "Заполнить",
+        "wp_tile": "Замостить",
+        "wp_center": "По центру",
+        "cust_wp_dim": "Затемнение:",
+        "cust_wp_tint": "Просвечивание панелей:",
+        "wp_open_err": "Не удалось открыть картинку",
+        "wp_bad_theme_cfg": "Собранная тема повреждена — включена Тёмная",
+        "cust_saved": "Своя тема сохранена",
         "set_theme": "Тема интерфейса:",
         # v1.3.32: вид интерфейса — три настоящие раскладки
         "tooltip_layout": "Вид интерфейса: Default / Spotify / Nuclear",
@@ -850,10 +899,34 @@ I18N = {
         "theme_garland": "Garland", "theme_candycane": "Candy Cane",
         "theme_snow": "Snowy", "theme_mandarin": "Tangerine",
         "theme_nynight": "New Year Night",
+        "theme_custom": "Custom",
         "theme_changed": "Theme: {}",
         "theme_picker_title": "Pick a theme",
         "theme_hint": "Click — preview • Double-click — apply • Ctrl+T — next",
         "tooltip_theme": "Pick a theme (Ctrl+T — next)",
+        "cust_open_editor": "Customize theme & wallpaper...",
+        "cust_title": "Custom theme & wallpaper",
+        "cust_base": "Base:",
+        "cust_take_base": "Use as base",
+        "cust_group_bg": "Backgrounds",
+        "cust_group_text": "Text",
+        "cust_group_accent": "Accent",
+        "cust_group_panels": "Panels & borders",
+        "cust_contrast_ok": "Contrast: everything readable",
+        "cust_contrast_warn": "Contrast: {}",
+        "cust_wallpaper": "Background image",
+        "cust_wp_none": "not set",
+        "cust_wp_choose": "File...",
+        "cust_wp_clear": "Remove",
+        "cust_wp_mode": "Mode:",
+        "wp_cover": "Fill",
+        "wp_tile": "Tile",
+        "wp_center": "Center",
+        "cust_wp_dim": "Dimming:",
+        "cust_wp_tint": "Panel transparency:",
+        "wp_open_err": "Could not open the image",
+        "wp_bad_theme_cfg": "Saved custom theme is broken — Dark enabled",
+        "cust_saved": "Custom theme saved",
         "set_theme": "Interface theme:",
         # v1.3.32: interface shells
         "tooltip_layout": "Interface: Default / Spotify / Nuclear",
@@ -1179,8 +1252,33 @@ class LRed:
         # Тема интерфейса: применяется ДО построения UI.
         # Читаем config -> ui.theme; если старый конфиг держал theme на верхнем
         # уровне (как было у части пользователей после обновления) — тоже принимаем.
+        # v1.4.13: палитра «Своей темы» загружается ДО валидации ключа — иначе
+        # config.ui.theme == "custom" без загруженной палитры честно отвалится в dark.
+        _ct = (self.config.get("ui", {}) or {}).get("custom_theme") or {}
+        if _ct.get("palette"):
+            _ok, _probs = set_custom_palette(_ct["palette"])
+            if not _ok:
+                log_error("custom theme: " + "; ".join(_probs[:4]))
         _cfg_theme = self.config.get("ui", {}).get("theme") or self.config.get("theme") or "dark"
+        if _cfg_theme == CUSTOM_KEY and not is_valid_theme(CUSTOM_KEY):
+            log_error("custom theme palette missing — falling back to dark")
+            _cfg_theme = "dark"
         self.theme_key = _cfg_theme if is_valid_theme(_cfg_theme) else "dark"
+
+        # v1.4.13: обои фона — состояние читается здесь, применяется после
+        # построения UI (нужны готовые страницы вкладок)
+        _wpc = (self.config.get("ui", {}) or {}).get("wallpaper") or {}
+        self._wp = {
+            "path": str(_wpc.get("path") or ""),
+            "mode": _wpc.get("mode") if _wpc.get("mode") in WP.MODES else "cover",
+            "dim": WP.clamp_dim(_wpc.get("dim", 40)),
+            "tint": WP.clamp_tint(_wpc.get("tint", 0)),
+        }
+        self._wp_photo = None        # GC-ссылка на PhotoImage элемента
+        self._wp_element = None      # имя текущего ttk-элемента
+        self._wp_key = None          # ключ последнего рендера (путь+mtime+размер+dim+bg+mode)
+        self._wp_avg = None          # средний цвет картинки (для подмеса панелей)
+        self._wp_job = None          # after-джоб дебаунса перерендера на ресайзе
 
         # Настройки очереди/fallback (шестерёнка ⚙ -> config.json -> queue)
         qcfg = self.config.get("queue", {})
@@ -1415,6 +1513,9 @@ class LRed:
         self._init_hotkeys()
         self._setup_styles()
         self._build_ui()
+        # v1.4.13: обои фона — страницы вкладок построены, применяем + дебаунс ресайза
+        self.root.bind("<Configure>", self._on_root_configure)
+        self._wallpaper_integrate(retint=True)
         self._restore_eq_config()  # EQ переживает перезапуск (v1.3.19)
         self._restore_speed_config()  # скорость/тон переживает перезапуск (v1.4.0)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -1540,6 +1641,10 @@ class LRed:
                         font=ui_font(10), padding=[12, 5])
         style.map("Custom.TNotebook.Tab", background=[("selected", COLORS["accent"])],
                   foreground=[("selected", COLORS["accent_fg"])], expand=[("selected", [1, 1, 1, 0])])
+        # v1.4.13: страницы вкладок — ttk-фреймы: без обоев фон = цвет темы,
+        # с обоями стиль "Img.TFrame" (image-элемент — картинка видна во всех
+        # внутренних отступах страницы). Перекрашивается здесь же при каждой теме.
+        style.configure("Bg.TFrame", background=COLORS["bg"])
 
     # ============================================================
     # ТЕМЫ ИНТЕРФЕЙСА — живое переключение без рестарта (config -> ui.theme)
@@ -1571,12 +1676,126 @@ class LRed:
     def _theme_name(self, key):
         return self.t(f"theme_{key}")
 
+    # ============================================================
+    # ОБОИ ФОНА (v1.4.13): картинка в ttk-image-элементе страниц вкладок —
+    # видна во всех внутренних отступах страниц; «просвечивание панелей»
+    # подмешивает средний цвет картинки в фоновые роли палитры (текст
+    # и акценты не трогаются — читабельность сохраняется). Тк-фреймы не умеют
+    # настоящую прозрачность — честная альтернатива: панельные цвета
+    # вычисляются от картинки, а реальные пиксели видны в отступах.
+    # Tk 9 не умеет element_modify/element_delete — элемент пересоздаётся
+    # с новым именем (lred.bgN), layout переключается на свежий; прежние
+    # элементы остаются неиспользуемыми (стоимость — запись в стиле).
+    # ============================================================
+    def _wallpaper_integrate(self, retint=True):
+        """Синхронизирует обои с состоянием self._wp и текущей палитрой.
+        retint=True — палитра только что восстановлена apply_theme(), можно
+        подмешивать средний цвет; False — COLORS уже подмешан (ресайз)."""
+        wp = getattr(self, "_wp", None)
+        if wp is None:
+            return
+        style = ttk.Style()
+        path = wp.get("path") or ""
+        active = bool(path) and os.path.exists(path)
+        if not active:
+            self._wp_photo = None
+            self._wp_key = None
+            self._wp_avg = None
+            style.configure("Bg.TFrame", background=COLORS["bg"])
+            for f in getattr(self, "_tabs", {}).values():
+                try:
+                    f.configure(style="Bg.TFrame")
+                except tk.TclError:
+                    pass
+            return
+        # размер: до первого <Configure> winfo_width отдаёт 1 — рисуем 900x600,
+        # реальный размер придёт с дебаунсом ресайза
+        w = self.root.winfo_width() or 0
+        h = self.root.winfo_height() or 0
+        if w < 120 or h < 120:
+            w, h = 900, 600
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = 0
+        rkey = (path, mtime, w, h, wp["dim"], COLORS["bg"], wp["mode"])
+        if rkey != self._wp_key or self._wp_photo is None:
+            img = WP.render(path, w, h, wp["dim"], COLORS["bg"], wp["mode"])
+            if img is None:
+                # картинка пропала/битая — честно откатываемся на цвет темы
+                log_error("wallpaper: render failed for " + path)
+                self._wp["path"] = ""
+                self._wallpaper_fallback_status()
+                self._wallpaper_integrate(retint=False)
+                return
+            from PIL import ImageTk  # локально: ImageTk нужен только здесь
+            photo = ImageTk.PhotoImage(img, master=self.root)
+            self._wp_n = getattr(self, "_wp_n", 0) + 1
+            ename = f"lred.bg{self._wp_n}"
+            try:
+                style.element_create(ename, "image", photo, sticky="nsew")
+                style.layout("Img.TFrame", [(ename, {"sticky": "nsew"})])
+            except tk.TclError as e:
+                log_error("wallpaper: element_create failed", e)
+                self._wp["path"] = ""
+                self._wallpaper_fallback_status()
+                self._wallpaper_integrate(retint=False)
+                return
+            self._wp_photo = photo   # GC: пока жива ссылка, живо Tcl-изображение
+            self._wp_element = ename
+            self._wp_key = rkey
+            self._wp_avg = WP.average_hex(path)
+        for f in getattr(self, "_tabs", {}).values():
+            try:
+                f.configure(style="Img.TFrame")
+            except tk.TclError:
+                pass
+        if retint:
+            t = WP.clamp_tint(wp.get("tint") or 0) / 100.0
+            if t > 0 and self._wp_avg:
+                for role in WP.TINT_ROLES:
+                    COLORS[role] = WP.mix_hex(COLORS[role], self._wp_avg, t)
+
+    def _wallpaper_fallback_status(self):
+        lbl = getattr(self, "status_label", None)
+        if lbl is not None and lbl.winfo_exists():
+            self._ui_set_status(self.t("wp_open_err"))
+
+    def _on_root_configure(self, event):
+        """Дебаунс перерендера обоев при ресайзе окна (150 мс после тишины)."""
+        if event.widget is not self.root:
+            return
+        wp = getattr(self, "_wp", None)
+        if not wp or not (wp.get("path") and os.path.exists(wp.get("path") or "")):
+            return
+        key = (event.width, event.height)
+        if getattr(self, "_wp_size_key", None) == key:
+            return
+        self._wp_size_key = key
+        if self._wp_job:
+            try:
+                self.root.after_cancel(self._wp_job)
+            except Exception:
+                pass
+        self._wp_job = self.root.after(150, self._wp_resize_now)
+
+    def _wp_resize_now(self):
+        self._wp_job = None
+        try:
+            self._wallpaper_integrate(retint=False)
+        except Exception as e:
+            log_error("wallpaper resize", e)
+
     def _set_theme(self, key, save=True):
         """Переключает тему на лету. save=False — предпросмотр из окна настроек."""
         if not is_valid_theme(key):
             return False
         self.theme_key = key
         apply_theme(key)
+        # v1.4.13: обои — подмес среднего цвета картинки в «фоновые» роли
+        # (просвечивание панелей) ДО _setup_styles/реестра, чтобы всё
+        # перекрасилось уже подмешанными цветами; затем стиль страниц.
+        self._wallpaper_integrate(retint=True)
         self._setup_styles()
         self._themed = self._apply_theme_pass(self._themed)
         if self._dialog_themed:
@@ -1723,9 +1942,9 @@ class LRed:
         # v1.4.11: тем 14 — галерея в 4 колонки (было 3×3), окно не вытягивается
         # в высоту на низких экранах; при малом числе тем — прежние 3 колонки
         _cols = 3 if len(THEME_ORDER) <= 9 else 4
-        for i, key in enumerate(THEME_ORDER):
-            pal = THEMES[key]
-            r, c = divmod(i, _cols)
+
+        def _make_card(idx, pal, key):
+            r, c = divmod(idx, _cols)
             cell = tk.Frame(grid, bg=COLORS["bg"])
             cell.grid(row=r, column=c, padx=6, pady=6)
             card = tk.Frame(cell, bg=pal["bg"], width=156, height=96, cursor="hand2",
@@ -1749,8 +1968,26 @@ class LRed:
                      font=ui_font(8)).pack(side=tk.BOTTOM, anchor="w", padx=8, pady=(0, 5))
             cards[key] = card
 
+        def _pal_of(key):
+            """Палитра карточки: встроенная тема или собранная «Своя» (заглушка, если пусто)."""
+            if key in THEMES:
+                return THEMES[key]
+            return dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else dict(CUSTOM_PLACEHOLDER)
+
+        for i, key in enumerate(THEME_ORDER):
+            _make_card(i, THEMES[key], key)
+
+        # v1.4.13: 15-я карточка «Своя» — вне THEME_ORDER (цикл Ctrl+T из 14 тем
+        # не меняется). Пусто -> заглушка и клик открывает редактор; собрано ->
+        # клик предпросмотр, двойной — применить.
+        _make_card(len(THEME_ORDER), _pal_of(CUSTOM_KEY), CUSTOM_KEY)
+
         def _on_card(key, dbl=False):
             def handler(_e):
+                if key == CUSTOM_KEY and not CUSTOM_PALETTE:
+                    # ещё не собрана — клик/двойной открывают редактор, не предпросмотр
+                    self._open_custom_theme_editor()
+                    return "break"
                 if dbl:
                     if self.theme_key != key:
                         self._theme_preview(key)
@@ -1766,7 +2003,7 @@ class LRed:
 
         def _rings():
             for k, card in cards.items():
-                ring = COLORS["fg"] if k == self.theme_key else THEMES[k]["border"]
+                ring = COLORS["fg"] if k == self.theme_key else _pal_of(k)["border"]
                 card.configure(highlightbackground=ring, highlightcolor=ring)
         self._theme_ui_hooks.append(_rings)
         _rings()
@@ -1824,6 +2061,307 @@ class LRed:
         except Exception:
             pass
 
+    # ============================================================
+    # РЕДАКТОР «СВОЯ ТЕМА И ФОН» (v1.4.13): сборка палитры из базовой темы
+    # (свотчи по группам + живой предпросмотр) и настройка фоновой картинки
+    # (файл/режим/затемнение/просвечивание панелей). «Сохранить» пишет
+    # config.ui.custom_theme + ui.wallpaper и включает ключ "custom";
+    # «Отмена» возвращает тему/палитру/обои, которые были до окна.
+    # ============================================================
+    def _open_custom_theme_editor(self):
+        # окно уже открыто — поднимаем поверх
+        old = getattr(self, "_cust_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.deiconify(); old.lift(); old.focus_force()
+                    return
+            except tk.TclError:
+                self._cust_win = None
+
+        self._dialog_themed = []
+        dlg = lambda w, **spec: self._dialog_themed.append((w, spec)) or w
+        win = tk.Toplevel(self.root)
+        self._cust_win = win
+        win.title(self.t("cust_title"))
+        win.configure(bg=COLORS["bg"])
+        win.transient(self.root)
+        win.resizable(False, False)
+
+        # что было до окна — для честной «Отмены»
+        _pal_before = dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else None
+        _wp_before = dict(self._wp)
+        _theme_before = self.theme_key
+        _cust_done = [False]
+
+        # рабочее состояние редактора: база и палитра (полный dict из 24 ключей)
+        base = self.config.get("ui", {}).get("custom_theme", {}) or {}
+        base = base.get("base") if base.get("base") in THEMES else \
+            (self.theme_key if self.theme_key in THEMES else "dark")
+        pal = dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else dict(THEMES[base])
+        self._cust_edit_pal = pal
+
+        dlg(tk.Label(win, text=self.t("cust_title"), bg=COLORS["bg"], fg=COLORS["accent"],
+                     font=ui_font(11, "bold"), anchor="w"),
+            bg="bg", fg="accent").pack(fill="x", padx=16, pady=(12, 2))
+
+        # ===== база =====
+        base_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        base_row.pack(fill="x", padx=16, pady=(4, 0))
+        dlg(tk.Label(base_row, text=self.t("cust_base"), bg=COLORS["bg"],
+                     fg=COLORS["fg_secondary"], font=ui_font(9)),
+            bg="bg", fg="fg_secondary").pack(side=tk.LEFT)
+        base_var = tk.StringVar(value=self._theme_name(base))
+        base_combo = ttk.Combobox(base_row, textvariable=base_var, width=16, state="readonly",
+                                  values=[self._theme_name(k) for k in THEME_ORDER],
+                                  font=ui_font(9), style="Custom.TCombobox")
+        base_combo.pack(side=tk.LEFT, padx=(6, 6))
+
+        def _base_from_lbl(lbl):
+            for k in THEME_ORDER:
+                if self._theme_name(k) == lbl:
+                    return k
+            return "dark"
+
+        def _swatch_fg(hex_color):
+            """Текст свотча читается на любом фоне: светлый/тёмный по яркости."""
+            r, g, b = WP.hex_rgb(hex_color)
+            return "#000000" if (0.299 * r + 0.587 * g + 0.114 * b) > 140 else "#ffffff"
+
+        def _refresh_swatches():
+            for key, btn in swatches.items():
+                btn.configure(bg=pal[key], fg=_swatch_fg(pal[key]))
+
+        def _take_base(_e=None):
+            k = _base_from_lbl(base_var.get())
+            pal.update(dict(THEMES[k]))
+            _refresh_swatches()
+            _refresh_warn()
+            _preview()
+
+        base_combo.bind("<<ComboboxSelected>>", _take_base)
+        dlg(tk.Button(base_row, text=self.t("cust_take_base"), command=_take_base,
+                      bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                      font=ui_font(9), padx=10, pady=3),
+            bg="btn_bg", fg="fg").pack(side=tk.LEFT)
+
+        # ===== свотчи по группам =====
+        grid = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        grid.pack(fill="x", padx=16, pady=(6, 0))
+        swatches = {}
+
+        def _pick(key):
+            def handler():
+                from tkinter import colorchooser
+                res = colorchooser.askcolor(color=pal[key], parent=win,
+                                            title=f"{self._theme_name(CUSTOM_KEY)}: {key}")
+                if not res or not res[1]:
+                    return
+                pal[key] = str(res[1]).lower()
+                _refresh_swatches()
+                _refresh_warn()
+                _preview()
+            return handler
+
+        for gi, (gkey, keys) in enumerate(CUSTOM_GROUPS):
+            r, c = divmod(gi, 2)
+            gframe = dlg(tk.LabelFrame(grid, text=self.t(gkey), bg=COLORS["bg_secondary"],
+                                       fg=COLORS["fg_secondary"], font=ui_font(9)),
+                         bg="bg_secondary", fg="fg_secondary")
+            gframe.grid(row=r, column=c, padx=(0, 8), pady=(0, 6), sticky="nsew")
+            for ii, key in enumerate(keys):
+                rr, cc = divmod(ii, 2)
+                btn = tk.Button(gframe, text=key, bg=pal[key], fg="#ffffff",
+                                relief=tk.FLAT, cursor="hand2", font=ui_font(8),
+                                width=12, padx=2, pady=3, command=_pick(key))
+                btn.grid(row=rr, column=cc, padx=3, pady=3)
+                swatches[key] = btn
+
+        warn_lbl = dlg(tk.Label(win, text="", bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                                font=ui_font(8), anchor="w", wraplength=560, justify="left"),
+                       bg="bg", fg="fg_secondary")
+        warn_lbl.pack(fill="x", padx=16, pady=(4, 0))
+
+        def _refresh_warn():
+            probs = validate_theme(pal)
+            if probs:
+                warn_lbl.configure(text=self.t("cust_contrast_warn", "; ".join(probs[:3])),
+                                   fg=COLORS["accent_yt"])
+            else:
+                warn_lbl.configure(text=self.t("cust_contrast_ok"), fg=COLORS["fg_secondary"])
+
+        # ===== фоновая картинка =====
+        wp_lbl_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        wp_lbl_row.pack(fill="x", padx=16, pady=(8, 0))
+        dlg(tk.Label(wp_lbl_row, text=self.t("cust_wallpaper"), bg=COLORS["bg"],
+                     fg=COLORS["fg_secondary"], font=ui_font(9)),
+            bg="bg", fg="fg_secondary").pack(anchor="w")
+        wp_path_lbl = dlg(tk.Label(wp_lbl_row, text="", bg=COLORS["bg"], fg=COLORS["fg"],
+                                   font=ui_font(8), anchor="w"),
+                          bg="bg", fg="fg")
+        wp_path_lbl.pack(anchor="w", padx=(8, 0))
+
+        def _refresh_wp_lbl():
+            name = os.path.basename(self._wp.get("path") or "") or self.t("cust_wp_none")
+            wp_path_lbl.configure(text=name)
+
+        def _preview():
+            """Живой предпросмотр: палитра в CUSTOM_PALETTE + обои из self._wp."""
+            set_custom_palette(pal)
+            self._set_theme(CUSTOM_KEY, save=False)
+
+        def _choose_img():
+            p = filedialog.askopenfilename(
+                parent=win, title=self.t("cust_wallpaper"),
+                filetypes=[("Images", "*.png *.jpg *.jpeg *.gif *.bmp *.webp"),
+                           ("All files", "*.*")])
+            if not p:
+                return
+            dest = WP.normalize_import(p, str(APP_DIR / "backgrounds"))
+            if not dest:
+                self._ui_set_status(self.t("wp_open_err"))
+                return
+            self._wp["path"] = dest
+            _refresh_wp_lbl()
+            _preview()
+
+        def _clear_img():
+            self._wp["path"] = ""
+            _refresh_wp_lbl()
+            _preview()
+
+        wp_btns = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        wp_btns.pack(anchor="w", padx=16, pady=(4, 0))
+        dlg(tk.Button(wp_btns, text=self.t("cust_wp_choose"), command=_choose_img,
+                      bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                      font=ui_font(9), padx=10, pady=3),
+            bg="btn_bg", fg="fg").pack(side=tk.LEFT)
+        dlg(tk.Button(wp_btns, text=self.t("cust_wp_clear"), command=_clear_img,
+                      bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                      font=ui_font(9), padx=10, pady=3),
+            bg="btn_bg", fg="fg").pack(side=tk.LEFT, padx=(6, 0))
+        dlg(tk.Label(wp_btns, text=self.t("cust_wp_mode"), bg=COLORS["bg"],
+                     fg=COLORS["fg_secondary"], font=ui_font(9)),
+            bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(12, 4))
+        wp_mode_var = tk.StringVar(value=self.t(f"wp_{self._wp.get('mode') or 'cover'}"))
+        wp_mode = ttk.Combobox(wp_btns, textvariable=wp_mode_var, width=10, state="readonly",
+                               values=[self.t("wp_cover"), self.t("wp_tile"), self.t("wp_center")],
+                               font=ui_font(9), style="Custom.TCombobox")
+        wp_mode.pack(side=tk.LEFT)
+
+        _MODE_BY_LBL = {self.t("wp_cover"): "cover", self.t("wp_tile"): "tile",
+                        self.t("wp_center"): "center"}
+
+        def _wp_mode_change(_e=None):
+            self._wp["mode"] = _MODE_BY_LBL.get(wp_mode_var.get(), "cover")
+            _preview()
+
+        wp_mode.bind("<<ComboboxSelected>>", _wp_mode_change)
+
+        # затемнение (0..80) и просвечивание панелей (0..60)
+        def _scale_row(label_key, value, maxv, apply):
+            row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+            row.pack(fill="x", padx=16, pady=(2, 0))
+            dlg(tk.Label(row, text=f"{self.t(label_key)} {value}%", bg=COLORS["bg"],
+                         fg=COLORS["fg_secondary"], font=ui_font(9)),
+                bg="bg", fg="fg_secondary").pack(side=tk.LEFT)
+            val_lbl = row.winfo_children()[-1]
+
+            def on_move(v):
+                apply(int(float(v)))
+                val_lbl.configure(text=f"{self.t(label_key)} {int(float(v))}%")
+
+            s = ttk.Scale(row, from_=0, to=maxv, value=value, command=on_move, length=200)
+            s.pack(side=tk.LEFT, padx=(8, 0))
+            return val_lbl
+
+        def _set_dim(v):
+            self._wp["dim"] = WP.clamp_dim(v)
+            _preview()
+
+        def _set_tint(v):
+            self._wp["tint"] = WP.clamp_tint(v)
+            _preview()
+
+        _scale_row("cust_wp_dim", self._wp.get("dim", 40), WP.MAX_DIM_PCT, _set_dim)
+        _scale_row("cust_wp_tint", self._wp.get("tint", 0), WP.MAX_TINT, _set_tint)
+        _refresh_wp_lbl()
+        _refresh_warn()
+
+        # ===== Сохранить / Отмена =====
+        btns = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        btns.pack(fill="x", padx=16, pady=(10, 12))
+
+        def _save():
+            _cust_done[0] = True
+            ok, probs = set_custom_palette(pal)
+            if not ok:  # теоретически недостижимо: свотчи держат hex всех ключей
+                self._ui_set_status(self.t("wp_bad_theme_cfg"))
+                return
+            self.config.setdefault("ui", {})["custom_theme"] = {
+                "palette": dict(CUSTOM_PALETTE), "base": _base_from_lbl(base_var.get())}
+            self.config.setdefault("ui", {})["wallpaper"] = dict(self._wp)
+            if probs:
+                log_error("custom theme saved with contrast warnings: " + "; ".join(probs[:4]))
+            self._set_theme(CUSTOM_KEY, save=True)  # пишет ui.theme + save_config
+            self._ui_set_status(self.t("cust_saved"))
+            win.destroy()
+
+        def _cancel():
+            _cust_done[0] = True
+            if _pal_before:
+                set_custom_palette(_pal_before)
+            else:
+                clear_custom_palette()
+            self._wp.clear()
+            self._wp.update(_wp_before)
+            self._set_theme(_theme_before, save=False)
+            win.destroy()
+
+        dlg(tk.Button(btns, text=self.t("set_save"), command=_save,
+                      bg=COLORS["accent"], fg=COLORS["accent_fg"], relief=tk.FLAT, cursor="hand2",
+                      font=ui_font(9, "bold"), padx=14, pady=4),
+            bg="accent", fg="accent_fg").pack(side=tk.RIGHT)
+        dlg(tk.Button(btns, text=self.t("set_cancel"), command=_cancel,
+                      bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                      font=ui_font(9), padx=14, pady=4),
+            bg="btn_bg", fg="fg").pack(side=tk.RIGHT, padx=(0, 8))
+
+        def _destroyed(e=None):
+            if e is not None and e.widget is not win:
+                return
+            self._cust_win = None
+            self._dialog_themed = []
+            if not _cust_done[0]:
+                # закрыли крестом/Esc — то же, что «Отмена»
+                if _pal_before:
+                    set_custom_palette(_pal_before)
+                else:
+                    clear_custom_palette()
+                self._wp.clear()
+                self._wp.update(_wp_before)
+                try:
+                    self._set_theme(_theme_before, save=False)
+                except Exception:
+                    pass
+
+        win.bind("<Destroy>", _destroyed)
+        win.protocol("WM_DELETE_WINDOW", _cancel)
+        win.bind("<Escape>", lambda _e: _cancel())
+
+        _refresh_swatches()
+        # начальный предпросмотр: показываем редактируемую тему живьём
+        _preview()
+
+        win.update_idletasks()
+        try:
+            w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+            x = self.root.winfo_x() + max(0, (self.root.winfo_width() - w) // 2)
+            y = self.root.winfo_y() + max(0, (self.root.winfo_height() - h) // 3)
+            win.geometry(f"+{x}+{y}")
+        except Exception:
+            pass
+
     def _build_ui(self):
         lang_bar = self._reg(tk.Frame(self.root, bg=COLORS["bg"], padx=12, pady=4), bg="bg")
         lang_bar.pack(fill=tk.X)
@@ -1870,7 +2408,12 @@ class LRed:
         # Страницы вкладок — дети ROOT, а не notebook (v1.3.32): в видах
         # Spotify/Nuclear notebook не показывается, а активная страница кладётся
         # в контент-слот напрямую — заголовки вкладок скрыты целиком.
-        search_tab = self._reg(tk.Frame(self.root, bg=COLORS["bg"]), bg="bg")
+        # Страницы вкладок — ttk-фреймы со стилем "Bg.TFrame" (v1.4.13):
+        # без обоев фон = цвет темы (перекрашивается через style в _setup_styles),
+        # с обоями — стиль переключается на "Img.TFrame" (image-элемент).
+        # В реестр _themed НЕ регистрируются (ttk-фрейм не принимает bg=):
+        # их перекраска идёт через _setup_styles + _wallpaper_integrate.
+        search_tab = ttk.Frame(self.root, style="Bg.TFrame")
         self.notebook.add(search_tab, **self._tab_add_kw("search"))
 
         top = self._reg(tk.Frame(search_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
@@ -1975,7 +2518,7 @@ class LRed:
         self._bind_row_tooltips(self.tree, lambda: self.current_results)
 
         # ===== FAVORITES TAB =====
-        fav_tab = self._reg(tk.Frame(self.root, bg=COLORS["bg"]), bg="bg")
+        fav_tab = ttk.Frame(self.root, style="Bg.TFrame")
         self.notebook.add(fav_tab, **self._tab_add_kw("fav"))
 
         fav_top = self._reg(tk.Frame(fav_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
@@ -2034,7 +2577,7 @@ class LRed:
         self._bind_row_tooltips(self.fav_tree, lambda: (self._fav_results or self.fav_mgr.get_all()))
 
         # ===== РЕКОМЕНДАЦИИ (v1.3.21): лента песен — персональное + тренды =====
-        rec_tab = self._reg(tk.Frame(self.root, bg=COLORS["bg"]), bg="bg")
+        rec_tab = ttk.Frame(self.root, style="Bg.TFrame")
         self.notebook.add(rec_tab, **self._tab_add_kw("rec"))
 
         rec_top = self._reg(tk.Frame(rec_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
@@ -2114,7 +2657,7 @@ class LRed:
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
         # ===== ПЛЕЙЛИСТЫ (v1.3.28): импорт из сервисов/файлов/текста =====
-        pl_tab = self._reg(tk.Frame(self.root, bg=COLORS["bg"]), bg="bg")
+        pl_tab = ttk.Frame(self.root, style="Bg.TFrame")
         self.notebook.add(pl_tab, **self._tab_add_kw("pl"))
 
         pl_top = self._reg(tk.Frame(pl_tab, bg=COLORS["bg"], padx=12, pady=10), bg="bg")
@@ -8741,10 +9284,33 @@ class LRed:
                 tk.Frame(chip, bg=pal["accent"], height=8).pack(side=tk.BOTTOM, fill=tk.X)
                 chips[key] = chip
                 self._add_tooltip(chip, f"theme_{key}")
+
+        def _chip_pal_of(key):
+            """Палитра чипа: встроенная тема или собранная «Своя» (заглушка, если пусто)."""
+            if key in THEMES:
+                return THEMES[key]
+            return dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else dict(CUSTOM_PLACEHOLDER)
+
+        # v1.4.13: чип «Своя» в хвосте последнего ряда — вне THEME_ORDER,
+        # цикл Ctrl+T из 14 тем не меняется; клик — предпросмотр собранной
+        # темы или редактор, если пользователь ещё ничего не собрал
+        _cust_row_last = [w for w in _theme_rows_frame.winfo_children()][-1]
+        _cpal = _chip_pal_of(CUSTOM_KEY)
+        cust_chip = tk.Frame(_cust_row_last, bg=_cpal["bg"], width=34, height=34, cursor="hand2",
+                             highlightthickness=2, highlightbackground=_cpal["border"],
+                             highlightcolor=_cpal["border"])
+        cust_chip.pack(side=tk.LEFT, padx=(0, 5), pady=2)
+        cust_chip.pack_propagate(False)
+        tk.Frame(cust_chip, bg=_cpal["accent"], height=8).pack(side=tk.BOTTOM, fill=tk.X)
+        chips[CUSTOM_KEY] = cust_chip
+        self._add_tooltip(cust_chip, "theme_custom")
         self._settings_chips = chips  # доступ для тестов
 
         def _chip_handler(key):
             def handler(_e):
+                if key == CUSTOM_KEY and not CUSTOM_PALETTE:
+                    self._open_custom_theme_editor()
+                    return "break"
                 self._theme_preview(key)
                 return "break"
             return handler
@@ -8757,10 +9323,14 @@ class LRed:
                                       font=ui_font(9, "bold"), anchor="w"),
                              bg="bg", fg="fg")
         theme_name_lbl.pack(anchor="w", padx=16, pady=(2, 0))
+        dlg(tk.Button(win, text=self.t("cust_open_editor"), command=self._open_custom_theme_editor,
+                      bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
+                      font=ui_font(9), padx=10, pady=3, anchor="w"),
+            bg="btn_bg", fg="fg").pack(anchor="w", padx=16, pady=(2, 0))
 
         def _chip_rings():
             for k, ch in chips.items():
-                ring = COLORS["fg"] if k == self.theme_key else THEMES[k]["border"]
+                ring = COLORS["fg"] if k == self.theme_key else _chip_pal_of(k)["border"]
                 ch.configure(highlightbackground=ring, highlightcolor=ring)
             theme_name_lbl.configure(text=self._theme_name(self.theme_key))
 

@@ -239,6 +239,37 @@ THEMES = {
 THEME_ORDER = ("dark", "black", "light", "latte", "ocean", "sunset", "forest", "gta6", "cyber",
                "garland", "candycane", "snow", "mandarin", "nynight")
 
+# ---------- «Своя тема» (v1.4.13) ----------
+# Палитра пользователя хранится ВНЕ THEMES (реестр встроенных тем и цикл
+# Ctrl+T из 14 тем не меняются): ключ "custom" валиден только пока в
+# CUSTOM_PALETTE лежит полная палитра. Сохраняется целиком (24 ключа) —
+# сервисные бейджи достаются от базовой темы на момент редактирования.
+CUSTOM_KEY = "custom"
+CUSTOM_PALETTE = {}
+
+
+def set_custom_palette(palette):
+    """Сохраняет палитру «Своей темы». -> (ok, problems).
+    Блокирующие проблемы — отсутствие/битый hex обязательных ключей;
+    слабый контраст НЕ блокирует (цвета выбирает пользователь), его
+    возвращает список problems для показа предупреждения в редакторе."""
+    if not isinstance(palette, dict):
+        return False, ["палитра не словарь"]
+    blocking = []
+    for k in REQUIRED_KEYS:
+        v = palette.get(k)
+        if not isinstance(v, str) or not _HEX.match(v):
+            blocking.append(f"{k}: нет или не hex ({v!r})")
+    if blocking:
+        return False, blocking
+    CUSTOM_PALETTE.clear()
+    CUSTOM_PALETTE.update({k: str(palette[k]).lower() for k in REQUIRED_KEYS})
+    return True, validate_theme(CUSTOM_PALETTE)
+
+
+def clear_custom_palette():
+    CUSTOM_PALETTE.clear()
+
 # ЕДИНСТВЕННЫЙ источник COLORS для всего плеера (важно!).
 # Словарь один на процесс: main.py импортирует ЕГО ЖЕ объект, поэтому apply_theme()
 # виден везде мгновенно. В v1.3.14 COLORS лежал в main.py, а apply_theme делал
@@ -252,12 +283,20 @@ _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 def is_valid_theme(key):
+    if key == CUSTOM_KEY:
+        return bool(CUSTOM_PALETTE)
     return key in THEMES
 
 
 def apply_theme(key):
     """Мутирует общий COLORS (живой словарь этого модуля) палитрой темы.
     Возвращает True/False."""
+    if key == CUSTOM_KEY:
+        if not CUSTOM_PALETTE:
+            return False
+        COLORS.clear()
+        COLORS.update(CUSTOM_PALETTE)
+        return True
     if not is_valid_theme(key):
         return False
     COLORS.clear()

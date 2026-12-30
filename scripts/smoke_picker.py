@@ -121,7 +121,9 @@ check("cancel: хук снят", len(mp._theme_ui_hooks) == hooks_base, str(len(
 # --- чипы настроек ---
 mp._open_settings(); pump(0.4)
 chips = getattr(mp, "_settings_chips", None)
-check("чипы найдены", isinstance(chips, dict) and len(chips) == len(THEME_ORDER))
+# v1.4.13: 14 встроенных + чип «Своя» (вне THEME_ORDER)
+check("чипы найдены", isinstance(chips, dict) and len(chips) == len(THEME_ORDER) + 1
+      and "custom" in chips)
 settings_theme_before = mp.theme_key
 mp._theme_preview("ocean"); pump(0.2)
 check("чипы: предпросмотр ocean", mp.theme_key == "ocean")

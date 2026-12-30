@@ -27,3 +27,6 @@ download/
 tool-results/
 skills/
 node_modules/
+
+# слот обоев пользователя (v1.4.13) — рантайм-данные
+music_player/backgrounds/

@@ -85,9 +85,15 @@ def load_config():
         },
         "ui": {
             "icon_mode": "emoji",    # emoji | plain
-            "theme": "dark",         # ключ темы из themes.THEMES
+            "theme": "dark",         # ключ темы из themes.THEMES (или "custom")
             "layout": "default",     # v1.3.32: вид интерфейса default|spotify|nuclear (старые classic|compact|mini мигрируют)
-            "lyrics_open": False     # панель «Текст песни» открыта при старте
+            "lyrics_open": False,    # панель «Текст песни» открыта при старте
+            # v1.4.13: «Своя тема» — полная палитра (24 ключа themes.REQUIRED_KEYS)
+            # + база, от которой она собрана. None = пользователь ещё не собирал.
+            "custom_theme": None,
+            # v1.4.13: обои фона — путь к нормализованной PNG в каталоге конфига,
+            # режим (cover|tile|center), затемнение и «просвечивание панелей» в %
+            "wallpaper": {"path": None, "mode": "cover", "dim": 40, "tint": 0}
         },
         "volume": 0.7,
         # Скорость/тон (v1.4.0): Nightcore / Slowed+Reverb через встроенный

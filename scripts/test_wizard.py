@@ -30,7 +30,7 @@ os.environ["SDL_AUDIODRIVER"] = "dummy"
 import tkinter as tk
 import themes
 import wizard
-from themes import COLORS, THEME_ORDER, THEMES
+from themes import COLORS, THEME_ORDER, THEMES, CUSTOM_KEY, CUSTOM_PLACEHOLDER
 
 PASS, FAIL = [], []
 
@@ -58,13 +58,49 @@ w = wizard.SetupWizard(root)
 root.update()
 
 check("окно: 3 шага построены", len(w.frames) == 3)
-check("карточек тем = реестру (v1.4.11: 14, сетка 4 колонки)",
-      len(w._theme_cards) == len(THEME_ORDER) == 14)
-# все карточки видны целиком (сетка не вылезает за окно 780x500)
-_fit = all(c.winfo_ismapped() and c.winfo_rooty() + c.winfo_height()
-           <= w.root.winfo_rooty() + w.root.winfo_height()
-           for c in w._theme_cards.values())
-check("сетка тем влезает в окно визарда (низ не обрезан)", _fit)
+check("карточек тем 15 (14 тем + «Своя», v1.4.14)",
+      len(w._theme_cards) == len(THEME_ORDER) + 1 == 15)
+# v1.4.14: карточки в прокручиваемом холсте — «обрубков» больше нет:
+# и правый столбец (3 колонки в ширину), и нижние ряды доступны прокруткой
+_cv = w._theme_canvas
+check("карточки в прокручиваемом холсте", _cv is not None
+      and str(_cv.cget("yscrollcommand")) != "")
+def _tk_bound(w, seq):
+    # python-обёртка bind() при add="+" на запрос возвращает пусто —
+    # спрашиваем напрямую у Tcl (скрипт биндинга накопленный)
+    try:
+        return bool(str(w.tk.call("bind", str(w), seq)).strip())
+    except Exception:
+        return False
+
+
+check("колёсико навешено (Win/mac + Linux)", _tk_bound(_cv, "<MouseWheel>")
+      and _tk_bound(_cv, "<Button-4>") and _tk_bound(_cv, "<Button-5>"))
+_bbox = _cv.bbox("all")
+check("скролл-регион накрывает все карточки", _bbox is not None and _bbox[3] > 0)
+check("сетка выше холста — прокрутка реально нужна (5 рядов)",
+      _bbox[3] - _bbox[1] > _cv.winfo_height(),
+      f"grid={_bbox[3] - _bbox[1]} canvas={_cv.winfo_height()}")
+_cv.yview_moveto(1.0)
+root.update()
+_last = w._theme_cards[CUSTOM_KEY]
+check("прокрутка: нижняя карточка «Своя» доскроллилась до видимости",
+      _last.winfo_rooty() + _last.winfo_height()
+      <= _cv.winfo_rooty() + _cv.winfo_height() + 1,
+      f"card_bottom={_last.winfo_rooty() + _last.winfo_height()} "
+      f"canvas_bottom={_cv.winfo_rooty() + _cv.winfo_height()}")
+_cv.yview_moveto(0.0)
+root.update()
+check("v1.4.14: карточка «Своя» — акцентная обводка (заметность)",
+      w._theme_cards[CUSTOM_KEY].cget("highlightbackground") == CUSTOM_PLACEHOLDER["accent"],
+      w._theme_cards[CUSTOM_KEY].cget("highlightbackground"))
+check("v1.4.14: имя карточки «Своя тема»", w._theme_label(CUSTOM_KEY) == "Своя тема")
+check("v1.4.14: кнопка редактора на шаге 1 — акцентная",
+      str(w._btn_cust.cget("bg")) == COLORS["accent"])
+w._card_click(CUSTOM_KEY)(None)
+root.update()
+check("клик по пустой «Своей» без editor_cb не падает и тему не меняет",
+      w.theme_key == "dark")
 # названия всех тем локализованы в визарде (нет сырых ключей вроде 'garland')
 _named = all(w._theme_label(k) != k for k in THEME_ORDER)
 check("визард: все 14 тем имеют человекочитаемые имена (ru)", _named)

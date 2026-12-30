@@ -270,6 +270,21 @@ def set_custom_palette(palette):
 def clear_custom_palette():
     CUSTOM_PALETTE.clear()
 
+# Палитра-заглушка карточки/чипа/карточки мастера «Своя», когда пользователь
+# ещё ничего не собрал (v1.4.14: переехала из main.py — wizard.py не может
+# импортировать main, цикл)
+CUSTOM_PLACEHOLDER = {
+    "bg": "#20242c", "bg_secondary": "#2a2f3a", "bg_tertiary": "#343b48",
+    "fg": "#f1f1f1", "fg_secondary": "#9aa2b1",
+    "accent": "#7b61ff", "accent_fg": "#101014", "accent_hover": "#8f76ff",
+    "accent_dz": "#b8e986", "accent_bc": "#4fc3f7", "accent_it": "#f78ac1",
+    "accent_au": "#a48dff", "accent_hh": "#f26284", "accent_cc": "#62c89a",
+    "border": "#3a4150", "hover": "#2e3440",
+    "selection": "#3c4356", "selection_fg": "#f1f1f1",
+    "btn_bg": "#2a2f3a", "btn_hover": "#343b48", "btn_active": "#3e4656",
+    "progress_bg": "#2a2f3a", "progress_fill": "#7b61ff", "zebra": "#242936",
+}
+
 # ЕДИНСТВЕННЫЙ источник COLORS для всего плеера (важно!).
 # Словарь один на процесс: main.py импортирует ЕГО ЖЕ объект, поэтому apply_theme()
 # виден везде мгновенно. В v1.3.14 COLORS лежал в main.py, а apply_theme делал

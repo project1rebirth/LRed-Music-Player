@@ -46,13 +46,26 @@ fams = I.list_ui_families(root)
 check(len(fams) > 0, "list_ui_families вернула %d семейств" % len(fams))
 check(fams == sorted(fams, key=str.lower), "список отсортирован без учёта регистра")
 check(len(fams) == len(set(fams)), "дублей нет")
-auto = I.ui_family(root)
+
+# ===== 1a. «Default» (v1.4.14): вид ДО v1.4.12 — Segoe UI без валидации =====
+check(I._FONT_MODE == "default", "стартовый режим шрифта — Default")
+check(I.DEFAULT_FAMILY == "Segoe UI", "DEFAULT_FAMILY = Segoe UI (как было до v1.4.12)")
+check(I.ui_family(root) == "Segoe UI",
+      "свежий ui_family() = Segoe UI без проверки наличия (Tk подставит фолбэк сам — как раньше)")
+check(I.ui_font(31).cget("family") == "Segoe UI", "ui_font(31) в Default создаётся с Segoe UI")
+check(I.apply_font_choice(None, root), "apply_font_choice(None) = Default")
+check(I.apply_font_choice("default", root), "apply_font_choice('default') = Default")
+
+# авто-ссылка для сравнений (режим «Авто», v1.4.12)
+auto = I._auto_family(root)
 if auto == "TkDefaultFont":
     # безголовые стенды без xft/fontconfig: Tk видит только core-шрифты X11,
     # автоподбор честно падает в встроенный фолбэк (прежнее поведение ui_family)
     print("FONTS NOTE: авто-подбор = TkDefaultFont (система без DejaVu/Noto) — проверка пропущена")
 else:
     check(auto in fams, "авто-подбор (%s) присутствует в системном списке" % auto)
+check(I.apply_font_choice("auto", root) and I.ui_family(root) == auto,
+      "режим «Авто» включается (подбор с кириллицей)")
 
 # ===== 2. движок: неизвестное семейство отклоняется, известное применяется =====
 check(not I.set_user_font("No Such Font 123", root), "set_user_font отклоняет неизвестное")
@@ -111,6 +124,14 @@ check(I.ui_family(root) == auto, "ui_family() снова %s" % auto)
 check(I.ui_font(9).cget("family") == auto, "ui_font(9) вернулся к авто")
 lbl_probe.destroy()
 
+# ===== 5a. «Default» живьём (v1.4.14): все общие шрифты переезжают на Segoe UI =====
+check(I.apply_font_choice("default", root), "apply_font_choice('default') живьём")
+check(I.ui_family(root) == "Segoe UI", "ui_family = Segoe UI в режиме Default")
+check(I.ui_font(9).cget("family") == "Segoe UI", "ui_font(9) ПЕРЕКРАСИЛСЯ в Segoe UI (cget)")
+check(I.ui_font(40).cget("family") == "Segoe UI", "новый ui_font(40) создаётся с Segoe UI")
+check(I._FONT_MODE == "default", "режим Default активен после смены")
+check(I.apply_font_choice("auto", root), "вернулись в «Авто» для UI-секций")
+
 from tkinter import ttk  # noqa: E402
 
 
@@ -140,17 +161,20 @@ def _open_settings(mp):
     return best
 
 
-# ===== 6. чистый старт (в конфиге шрифта нет): LRed на авто, комбобокс = «Авто» =====
+# ===== 6. чистый старт (в конфиге шрифта нет): LRed на Default, комбобокс = «Default» =====
 mp = M.LRed(root)
 root.update()
-check(mp.ui_family == auto, "LRed стартовал с авто-шрифтом (%s)" % auto)
+check(mp.ui_family == I.DEFAULT_FAMILY,
+      "LRed стартовал с Default (%s — вид до v1.4.12)" % I.DEFAULT_FAMILY)
 status_name = mp.status_label.cget("font")
 check(status_name in (str(I.ui_font(8)), str(I.ui_font(9))),
       "статусная строка держит общий именованный шрифт")
 win, kids, font_cmb = _open_settings(mp)
-check(list(font_cmb.cget("values"))[0] == mp.t("set_font_auto"), "первая строка комбобокса — «Авто»")
-check(len(list(font_cmb.cget("values"))) == len(fams) + 1, "в списке все %d семейств + «Авто»" % len(fams))
-check(font_cmb.get() == mp.t("set_font_auto"), "текущее значение — «Авто»")
+check(list(font_cmb.cget("values"))[0] == mp.t("set_font_default"), "первая строка комбобокса — «Default» (v1.4.14)")
+check(list(font_cmb.cget("values"))[1] == mp.t("set_font_auto"), "вторая строка — «Авто»")
+check(len(list(font_cmb.cget("values"))) == len(fams) + 2,
+      "в списке все %d семейств + «Default» + «Авто»" % len(fams))
+check(font_cmb.get() == mp.t("set_font_default"), "текущее значение — «Default» (конфиг пуст)")
 hints = [w for w in kids if isinstance(w, tk.Label) and "без перезапуска" in str(w.cget("text"))]
 check(len(hints) == 1, "подсказка «применяется сразу, без перезапуска» на месте")
 
@@ -172,7 +196,8 @@ cancel_btns = [w for w in kids if isinstance(w, tk.Button)
 check(len(cancel_btns) == 1, "кнопка «Отмена» найдена")
 cancel_btns[0].invoke()
 root.update()
-check(I.ui_family(root) == auto, "Cancel вернул %s (то, что было до окна)" % auto)
+check(I.ui_family(root) == I.DEFAULT_FAMILY,
+      "Cancel вернул Default (%s — то, что было до окна)" % I.DEFAULT_FAMILY)
 check(M.load_config().get("ui", {}).get("font") in (None, ""), "Cancel не пишет в конфиг")
 
 # ===== 9. Save: config.ui.font записан =====
@@ -196,7 +221,7 @@ check(_status2.cget("family") == fam_a, "статусная строка нов�
 win, kids, font_cmb2 = _open_settings(mp2)
 check(font_cmb2.get() == fam_a, "комбобокс показывает сохранённый шрифт после рестарта")
 
-# «Авто» сохраняется тоже: выбор сброса -> config.font очищается
+# «Авто» сохраняется тоже: выбор сброса -> config.font = "auto"
 font_cmb2.set(mp2.t("set_font_auto"))
 font_cmb2.event_generate("<<ComboboxSelected>>")
 root.update()
@@ -205,7 +230,30 @@ save2 = [w for w in kids if isinstance(w, tk.Button)
          and str(w.cget("text")) == mp2.t("set_save")][0]
 save2.invoke()
 root.update()
-check(M.load_config().get("ui", {}).get("font") in (None, ""), "сохранение «Авто» очистило config.ui.font")
+check(M.load_config().get("ui", {}).get("font") == "auto",
+      "сохранение «Авто» записало \"auto\" в config.ui.font")
+
+# «Default» сохраняется: config.font очищается — вид до v1.4.12
+win3, kids3, font_cmb3 = _open_settings(mp2)
+font_cmb3.set(mp2.t("set_font_default"))
+font_cmb3.event_generate("<<ComboboxSelected>>")
+root.update()
+check(I.ui_family(root) == I.DEFAULT_FAMILY, "предпросмотр «Default» вернул Segoe UI")
+save3 = [w for w in kids3 if isinstance(w, tk.Button)
+         and str(w.cget("text")) == mp2.t("set_save")][0]
+save3.invoke()
+root.update()
+check(M.load_config().get("ui", {}).get("font") in (None, ""),
+      "сохранение «Default» очистило config.ui.font")
+win3, kids3, font_cmb3 = _open_settings(mp2)
+check(font_cmb3.get() == mp2.t("set_font_default"), "комбобокс показывает «Default» после рестарта выбора")
+
+# рестарт с конфигом "auto": честный автоподбор подхватывается
+mp2.config.setdefault("ui", {})["font"] = "auto"
+M.save_config(mp2.config)   # на диск: LRed при старте читает config.json заново
+mp3 = M.LRed(root)
+root.update()
+check(mp3.ui_family == auto, "конфиг font=\"auto\": рестарт подхватил автоподбор (%s)" % auto)
 
 # ===== 11. статические врата: старых кортежей больше нет, ui_font импортирован =====
 import io
@@ -220,6 +268,10 @@ check("from icons import load_font, ui_family, ui_font" in wiz, "wizard.py им�
 lyr = io.open(os.path.join(base, "lyrics.py"), encoding="utf-8").read()
 check("from icons import ui_font" in lyr, "lyrics.py импортирует ui_font")
 check('ui_font(13, "bold")' in lyr, "lyrics: шрифт текущей строки — общий именованный")
+main_src = io.open(os.path.join(base, "main.py"), encoding="utf-8").read()
+check('"set_font_default"' in main_src and "apply_font_choice" in main_src,
+      "main.py: ключ «Default» и apply_font_choice на месте (v1.4.14)")
+check("set_font_mode(" in main_src, "main.py: старт с режима Default при загрузке")
 
 root.destroy()
 

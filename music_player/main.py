@@ -133,12 +133,14 @@ from artist_profile import ArtistProfiles, REASON_NO_ID
 from recommendations import RecommendationsFeed, MAX_SEEDS, FEED_GENRES
 from lyrics import LyricsFetcher, LyricsPanel
 from icons import (load_font, build_icons, ui_family, ui_font, set_user_font,
-                   apply_ui_font, list_ui_families, vector_photo)
+                   apply_ui_font, apply_font_choice, set_font_mode,
+                   list_ui_families, vector_photo)
 # COLORS — ЖИВОЙ словарь текущей темы, единственный экземпляр лежит в themes.py
 # (импорт объекта, а не копия: apply_theme() мутирует его, и все видят новую палитру).
 from themes import (THEMES, THEME_ORDER, apply_theme, is_valid_theme, next_theme,
                     BRAND_COLORS, COLORS, CUSTOM_KEY, CUSTOM_PALETTE,
-                    set_custom_palette, clear_custom_palette, validate_theme)
+                    set_custom_palette, clear_custom_palette, validate_theme,
+                    CUSTOM_PLACEHOLDER)
 import wallpaper as WP
 
 # Группы редактируемых цветов «Своей темы» (⚙ → «Настроить свою тему и фон...»):
@@ -151,18 +153,8 @@ CUSTOM_GROUPS = (
     ("cust_group_panels", ("border", "hover", "selection", "selection_fg",
                            "btn_bg", "btn_hover", "btn_active", "progress_bg")),
 )
-# Палитра-заглушка карточки/чипа «Своя», когда пользователь ещё ничего не собрал
-CUSTOM_PLACEHOLDER = {
-    "bg": "#20242c", "bg_secondary": "#2a2f3a", "bg_tertiary": "#343b48",
-    "fg": "#f1f1f1", "fg_secondary": "#9aa2b1",
-    "accent": "#7b61ff", "accent_fg": "#101014", "accent_hover": "#8f76ff",
-    "accent_dz": "#b8e986", "accent_bc": "#4fc3f7", "accent_it": "#f78ac1",
-    "accent_au": "#a48dff", "accent_hh": "#f26284", "accent_cc": "#62c89a",
-    "border": "#3a4150", "hover": "#2e3440",
-    "selection": "#3c4356", "selection_fg": "#f1f1f1",
-    "btn_bg": "#2a2f3a", "btn_hover": "#343b48", "btn_active": "#3e4656",
-    "progress_bg": "#2a2f3a", "progress_fill": "#7b61ff", "zebra": "#242936",
-}
+# Палитра-заглушка карточки/чипа «Своя» — в themes.py (v1.4.14): wizard.py
+# не может импортировать main (цикл), а карточка «Своя» нужна и в мастере.
 
 # Консоль Windows (cp1251/cp866) не умеет печатать é и прочие не-ASCII символы:
 # любой print с названием трека падал с UnicodeEncodeError ('charmap' codec
@@ -174,7 +166,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.13"
+VERSION = "1.4.14"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -558,8 +550,9 @@ I18N = {
         "set_layout": "Вид интерфейса:",
         # v1.4.12: выбор шрифта интерфейса (живой предпросмотр)
         "set_font": "Шрифт интерфейса:",
+        "set_font_default": "Default (как раньше)",
         "set_font_auto": "Авто (как в системе)",
-        "set_font_hint": "Применяется сразу, без перезапуска. «Авто» — фирменный подбор с кириллицей (Segoe UI → Noto Sans → DejaVu Sans).",
+        "set_font_hint": "Применяется сразу, без перезапуска. «Default» — как было до v1.4.12 (Segoe UI). «Авто» — подбор с кириллицей (Segoe UI → Noto Sans → DejaVu Sans).",
         "set_font_fail": "Шрифт не найден в системе",
         "status_font": "Шрифт: {}",
         "nav_home": "Главная",
@@ -937,8 +930,9 @@ I18N = {
         "set_layout": "Interface:",
         # v1.4.12: UI font picker (live preview)
         "set_font": "Interface font:",
+        "set_font_default": "Default (as before)",
         "set_font_auto": "Auto (system default)",
-        "set_font_hint": "Applied instantly, no restart needed. “Auto” — the built-in Cyrillic-safe pick (Segoe UI → Noto Sans → DejaVu Sans).",
+        "set_font_hint": "Applied instantly, no restart needed. “Default” — as before v1.4.12 (Segoe UI). “Auto” — the built-in Cyrillic-safe pick (Segoe UI → Noto Sans → DejaVu Sans).",
         "set_font_fail": "Font not found on this system",
         "status_font": "Font: {}",
         "nav_home": "Home",
@@ -1502,12 +1496,18 @@ class LRed:
         # Окно профиля артиста (v1.3.22): {window, tree, tracks, seq} | None
         self._artist_win = None
 
-        # Шрифт интерфейса (v1.4.12): сначала выбор пользователя из config.ui.font
-        # (неизвестное семейство -> авто), затем автоподбор как фолбэк. Выбор
-        # применяется ДО построения UI; живая смена — из окна настроек.
-        _font_cfg = str(self.config.get("ui", {}).get("font") or "")
-        if _font_cfg and not set_user_font(_font_cfg, self.root):
-            log_info("[FONT] Семейство из config.ui.font не найдено, авто-подбор: " + _font_cfg)
+        # Шрифт интерфейса (v1.4.12): выбор из config.ui.font. v1.4.14:
+        # None/нет ключа = «Default» — вид ДО v1.4.12 (Segoe UI как раньше,
+        # Tk молча подставлял фолбэк), "auto" = честный подбор с кириллицей,
+        # имя семейства = это семейство. Применяется ДО построения UI;
+        # живая смена — из окна настроек.
+        set_font_mode("default", self.root)   # база: старый вид (детерминизм тестов)
+        _font_cfg = (self.config.get("ui", {}) or {}).get("font")
+        if _font_cfg == "auto":
+            set_font_mode("auto", self.root)
+        elif _font_cfg and str(_font_cfg) != "default":
+            if not set_user_font(str(_font_cfg), self.root):
+                log_info("[FONT] Семейство из config.ui.font не найдено, авто-подбор: " + str(_font_cfg))
         self.ui_family = ui_family(self.root)
         self._init_tray()
         self._init_hotkeys()
@@ -1936,12 +1936,34 @@ class LRed:
                      font=ui_font(11, "bold"), anchor="w"),
             bg="bg", fg="accent").pack(fill="x", padx=16, pady=(12, 2))
 
-        grid = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
-        grid.pack(padx=12, pady=(2, 4))
+        # v1.4.14: галерея в прокручиваемом холсте (колёсико + полоса): 15
+        # карточек в 4 колонки не влезали в высоту на низких экранах — нижний
+        # ряд (где жила «Своя») был «обрубком» и её не находили.
+        holder = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        holder.pack(fill="both", expand=False, padx=12, pady=(2, 4))
+        try:
+            _canvas_h = min(430, max(240, win.winfo_screenheight() - 360))
+        except Exception:
+            _canvas_h = 430
+        canvas = tk.Canvas(holder, bg=COLORS["bg"], highlightthickness=0, bd=0,
+                           height=_canvas_h)
+        canvas.pack(side=tk.LEFT, fill="both", expand=True)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        sb.pack(side=tk.RIGHT, fill="y")
+        canvas.configure(yscrollcommand=sb.set)
+        grid = dlg(tk.Frame(canvas, bg=COLORS["bg"]), bg="bg")
+        canvas.create_window((0, 0), window=grid, anchor="nw", tags="inner")
+        grid.bind("<Configure>",
+                  lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         cards = {}
-        # v1.4.11: тем 14 — галерея в 4 колонки (было 3×3), окно не вытягивается
-        # в высоту на низких экранах; при малом числе тем — прежние 3 колонки
+        # v1.4.11: тем 14 — галерея в 4 колонки (было 3×3); при малом числе — 3
         _cols = 3 if len(THEME_ORDER) <= 9 else 4
+
+        def _pal_of(key):
+            """Палитра карточки: встроенная тема или собранная «Своя» (заглушка, если пусто)."""
+            if key in THEMES:
+                return THEMES[key]
+            return dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else dict(CUSTOM_PLACEHOLDER)
 
         def _make_card(idx, pal, key):
             r, c = divmod(idx, _cols)
@@ -1968,19 +1990,24 @@ class LRed:
                      font=ui_font(8)).pack(side=tk.BOTTOM, anchor="w", padx=8, pady=(0, 5))
             cards[key] = card
 
-        def _pal_of(key):
-            """Палитра карточки: встроенная тема или собранная «Своя» (заглушка, если пусто)."""
-            if key in THEMES:
-                return THEMES[key]
-            return dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else dict(CUSTOM_PLACEHOLDER)
+        # v1.4.14: карточка «Своя» — ПЕРВАЯ, левый верхний угол (была 15-й внизу
+        # галереи и не была видна без прокрутки). Вне THEME_ORDER — цикл Ctrl+T
+        # из 14 тем не меняется. Пусто -> заглушка и клик открывает редактор;
+        # собрано -> клик предпросмотр, двойной — применить.
+        _order = [CUSTOM_KEY] + list(THEME_ORDER)
+        for i, key in enumerate(_order):
+            _make_card(i, _pal_of(key), key)
 
-        for i, key in enumerate(THEME_ORDER):
-            _make_card(i, THEMES[key], key)
-
-        # v1.4.13: 15-я карточка «Своя» — вне THEME_ORDER (цикл Ctrl+T из 14 тем
-        # не меняется). Пусто -> заглушка и клик открывает редактор; собрано ->
-        # клик предпросмотр, двойной — применить.
-        _make_card(len(THEME_ORDER), _pal_of(CUSTOM_KEY), CUSTOM_KEY)
+        def _wheel(e):
+            delta = getattr(e, "delta", 0) or 0
+            if getattr(e, "num", None) == 4 or delta > 0:
+                canvas.yview_scroll(-2, "units")
+            elif getattr(e, "num", None) == 5 or delta < 0:
+                canvas.yview_scroll(2, "units")
+            return "break"
+        for _seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            canvas.bind(_seq, _wheel, add="+")
+            LRed._bind_tree(grid, _seq, _wheel)
 
         def _on_card(key, dbl=False):
             def handler(_e):
@@ -2003,7 +2030,12 @@ class LRed:
 
         def _rings():
             for k, card in cards.items():
-                ring = COLORS["fg"] if k == self.theme_key else _pal_of(k)["border"]
+                if k == self.theme_key:
+                    ring = _pal_of(k)["accent"] if k == CUSTOM_KEY else COLORS["fg"]
+                elif k == CUSTOM_KEY:
+                    ring = _pal_of(k)["accent"]     # заметность «Своей» (v1.4.14)
+                else:
+                    ring = _pal_of(k)["border"]
                 card.configure(highlightbackground=ring, highlightcolor=ring)
         self._theme_ui_hooks.append(_rings)
         _rings()
@@ -2068,58 +2100,62 @@ class LRed:
     # config.ui.custom_theme + ui.wallpaper и включает ключ "custom";
     # «Отмена» возвращает тему/палитру/обои, которые были до окна.
     # ============================================================
-    def _open_custom_theme_editor(self):
+    def _open_custom_theme_editor(self, host=None):
+        # h = хост окна: App (по умолчанию) или адаптер мастера
+        # (_EditorHost в wizard.py, v1.4.14: редактор открывается и
+        # из мастера первого запуска — свои окно/конфиг/перекраска).
+        _host = host or self
         # окно уже открыто — поднимаем поверх
-        old = getattr(self, "_cust_win", None)
+        old = getattr(_host, "_cust_win", None)
         if old is not None:
             try:
                 if old.winfo_exists():
                     old.deiconify(); old.lift(); old.focus_force()
                     return
             except tk.TclError:
-                self._cust_win = None
+                _host._cust_win = None
 
-        self._dialog_themed = []
-        dlg = lambda w, **spec: self._dialog_themed.append((w, spec)) or w
-        win = tk.Toplevel(self.root)
-        self._cust_win = win
-        win.title(self.t("cust_title"))
+        _host._dialog_themed = []
+        dlg = lambda w, **spec: _host._dialog_themed.append((w, spec)) or w
+        win = tk.Toplevel(_host.root)
+        _host._cust_win = win
+        win.title(_host.t("cust_title"))
         win.configure(bg=COLORS["bg"])
-        win.transient(self.root)
+        win.transient(_host.root)
         win.resizable(False, False)
 
         # что было до окна — для честной «Отмены»
         _pal_before = dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else None
-        _wp_before = dict(self._wp)
-        _theme_before = self.theme_key
+        _wp_before = dict(_host._wp)
+        _theme_before = _host.theme_key
         _cust_done = [False]
 
         # рабочее состояние редактора: база и палитра (полный dict из 24 ключей)
-        base = self.config.get("ui", {}).get("custom_theme", {}) or {}
+        base = _host.config.get("ui", {}).get("custom_theme", {}) or {}
         base = base.get("base") if base.get("base") in THEMES else \
-            (self.theme_key if self.theme_key in THEMES else "dark")
+            (_host.theme_key if _host.theme_key in THEMES else "dark")
         pal = dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else dict(THEMES[base])
-        self._cust_edit_pal = pal
+        _host._cust_edit_pal = pal
 
-        dlg(tk.Label(win, text=self.t("cust_title"), bg=COLORS["bg"], fg=COLORS["accent"],
+        dlg(tk.Label(win, text=_host.t("cust_title"), bg=COLORS["bg"], fg=COLORS["accent"],
                      font=ui_font(11, "bold"), anchor="w"),
             bg="bg", fg="accent").pack(fill="x", padx=16, pady=(12, 2))
 
         # ===== база =====
         base_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         base_row.pack(fill="x", padx=16, pady=(4, 0))
-        dlg(tk.Label(base_row, text=self.t("cust_base"), bg=COLORS["bg"],
+        dlg(tk.Label(base_row, text=_host.t("cust_base"), bg=COLORS["bg"],
                      fg=COLORS["fg_secondary"], font=ui_font(9)),
             bg="bg", fg="fg_secondary").pack(side=tk.LEFT)
-        base_var = tk.StringVar(value=self._theme_name(base))
+        base_var = tk.StringVar(value=_host._theme_name(base))
         base_combo = ttk.Combobox(base_row, textvariable=base_var, width=16, state="readonly",
-                                  values=[self._theme_name(k) for k in THEME_ORDER],
+                                  values=[_host._theme_name(k) for k in THEME_ORDER],
                                   font=ui_font(9), style="Custom.TCombobox")
         base_combo.pack(side=tk.LEFT, padx=(6, 6))
 
         def _base_from_lbl(lbl):
             for k in THEME_ORDER:
-                if self._theme_name(k) == lbl:
+                if _host._theme_name(k) == lbl:
                     return k
             return "dark"
 
@@ -2140,7 +2176,7 @@ class LRed:
             _preview()
 
         base_combo.bind("<<ComboboxSelected>>", _take_base)
-        dlg(tk.Button(base_row, text=self.t("cust_take_base"), command=_take_base,
+        dlg(tk.Button(base_row, text=_host.t("cust_take_base"), command=_take_base,
                       bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
                       font=ui_font(9), padx=10, pady=3),
             bg="btn_bg", fg="fg").pack(side=tk.LEFT)
@@ -2154,7 +2190,7 @@ class LRed:
             def handler():
                 from tkinter import colorchooser
                 res = colorchooser.askcolor(color=pal[key], parent=win,
-                                            title=f"{self._theme_name(CUSTOM_KEY)}: {key}")
+                                            title=f"{_host._theme_name(CUSTOM_KEY)}: {key}")
                 if not res or not res[1]:
                     return
                 pal[key] = str(res[1]).lower()
@@ -2165,7 +2201,7 @@ class LRed:
 
         for gi, (gkey, keys) in enumerate(CUSTOM_GROUPS):
             r, c = divmod(gi, 2)
-            gframe = dlg(tk.LabelFrame(grid, text=self.t(gkey), bg=COLORS["bg_secondary"],
+            gframe = dlg(tk.LabelFrame(grid, text=_host.t(gkey), bg=COLORS["bg_secondary"],
                                        fg=COLORS["fg_secondary"], font=ui_font(9)),
                          bg="bg_secondary", fg="fg_secondary")
             gframe.grid(row=r, column=c, padx=(0, 8), pady=(0, 6), sticky="nsew")
@@ -2185,15 +2221,15 @@ class LRed:
         def _refresh_warn():
             probs = validate_theme(pal)
             if probs:
-                warn_lbl.configure(text=self.t("cust_contrast_warn", "; ".join(probs[:3])),
+                warn_lbl.configure(text=_host.t("cust_contrast_warn", "; ".join(probs[:3])),
                                    fg=COLORS["accent_yt"])
             else:
-                warn_lbl.configure(text=self.t("cust_contrast_ok"), fg=COLORS["fg_secondary"])
+                warn_lbl.configure(text=_host.t("cust_contrast_ok"), fg=COLORS["fg_secondary"])
 
         # ===== фоновая картинка =====
         wp_lbl_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         wp_lbl_row.pack(fill="x", padx=16, pady=(8, 0))
-        dlg(tk.Label(wp_lbl_row, text=self.t("cust_wallpaper"), bg=COLORS["bg"],
+        dlg(tk.Label(wp_lbl_row, text=_host.t("cust_wallpaper"), bg=COLORS["bg"],
                      fg=COLORS["fg_secondary"], font=ui_font(9)),
             bg="bg", fg="fg_secondary").pack(anchor="w")
         wp_path_lbl = dlg(tk.Label(wp_lbl_row, text="", bg=COLORS["bg"], fg=COLORS["fg"],
@@ -2202,58 +2238,58 @@ class LRed:
         wp_path_lbl.pack(anchor="w", padx=(8, 0))
 
         def _refresh_wp_lbl():
-            name = os.path.basename(self._wp.get("path") or "") or self.t("cust_wp_none")
+            name = os.path.basename(_host._wp.get("path") or "") or _host.t("cust_wp_none")
             wp_path_lbl.configure(text=name)
 
         def _preview():
-            """Живой предпросмотр: палитра в CUSTOM_PALETTE + обои из self._wp."""
+            """Живой предпросмотр: палитра в CUSTOM_PALETTE + обои из _host._wp."""
             set_custom_palette(pal)
-            self._set_theme(CUSTOM_KEY, save=False)
+            _host._set_theme(CUSTOM_KEY, save=False)
 
         def _choose_img():
             p = filedialog.askopenfilename(
-                parent=win, title=self.t("cust_wallpaper"),
+                parent=win, title=_host.t("cust_wallpaper"),
                 filetypes=[("Images", "*.png *.jpg *.jpeg *.gif *.bmp *.webp"),
                            ("All files", "*.*")])
             if not p:
                 return
             dest = WP.normalize_import(p, str(APP_DIR / "backgrounds"))
             if not dest:
-                self._ui_set_status(self.t("wp_open_err"))
+                _host._ui_set_status(_host.t("wp_open_err"))
                 return
-            self._wp["path"] = dest
+            _host._wp["path"] = dest
             _refresh_wp_lbl()
             _preview()
 
         def _clear_img():
-            self._wp["path"] = ""
+            _host._wp["path"] = ""
             _refresh_wp_lbl()
             _preview()
 
         wp_btns = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
         wp_btns.pack(anchor="w", padx=16, pady=(4, 0))
-        dlg(tk.Button(wp_btns, text=self.t("cust_wp_choose"), command=_choose_img,
+        dlg(tk.Button(wp_btns, text=_host.t("cust_wp_choose"), command=_choose_img,
                       bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
                       font=ui_font(9), padx=10, pady=3),
             bg="btn_bg", fg="fg").pack(side=tk.LEFT)
-        dlg(tk.Button(wp_btns, text=self.t("cust_wp_clear"), command=_clear_img,
+        dlg(tk.Button(wp_btns, text=_host.t("cust_wp_clear"), command=_clear_img,
                       bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
                       font=ui_font(9), padx=10, pady=3),
             bg="btn_bg", fg="fg").pack(side=tk.LEFT, padx=(6, 0))
-        dlg(tk.Label(wp_btns, text=self.t("cust_wp_mode"), bg=COLORS["bg"],
+        dlg(tk.Label(wp_btns, text=_host.t("cust_wp_mode"), bg=COLORS["bg"],
                      fg=COLORS["fg_secondary"], font=ui_font(9)),
             bg="bg", fg="fg_secondary").pack(side=tk.LEFT, padx=(12, 4))
-        wp_mode_var = tk.StringVar(value=self.t(f"wp_{self._wp.get('mode') or 'cover'}"))
+        wp_mode_var = tk.StringVar(value=_host.t(f"wp_{_host._wp.get('mode') or 'cover'}"))
         wp_mode = ttk.Combobox(wp_btns, textvariable=wp_mode_var, width=10, state="readonly",
-                               values=[self.t("wp_cover"), self.t("wp_tile"), self.t("wp_center")],
+                               values=[_host.t("wp_cover"), _host.t("wp_tile"), _host.t("wp_center")],
                                font=ui_font(9), style="Custom.TCombobox")
         wp_mode.pack(side=tk.LEFT)
 
-        _MODE_BY_LBL = {self.t("wp_cover"): "cover", self.t("wp_tile"): "tile",
-                        self.t("wp_center"): "center"}
+        _MODE_BY_LBL = {_host.t("wp_cover"): "cover", _host.t("wp_tile"): "tile",
+                        _host.t("wp_center"): "center"}
 
         def _wp_mode_change(_e=None):
-            self._wp["mode"] = _MODE_BY_LBL.get(wp_mode_var.get(), "cover")
+            _host._wp["mode"] = _MODE_BY_LBL.get(wp_mode_var.get(), "cover")
             _preview()
 
         wp_mode.bind("<<ComboboxSelected>>", _wp_mode_change)
@@ -2262,29 +2298,29 @@ class LRed:
         def _scale_row(label_key, value, maxv, apply):
             row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
             row.pack(fill="x", padx=16, pady=(2, 0))
-            dlg(tk.Label(row, text=f"{self.t(label_key)} {value}%", bg=COLORS["bg"],
+            dlg(tk.Label(row, text=f"{_host.t(label_key)} {value}%", bg=COLORS["bg"],
                          fg=COLORS["fg_secondary"], font=ui_font(9)),
                 bg="bg", fg="fg_secondary").pack(side=tk.LEFT)
             val_lbl = row.winfo_children()[-1]
 
             def on_move(v):
                 apply(int(float(v)))
-                val_lbl.configure(text=f"{self.t(label_key)} {int(float(v))}%")
+                val_lbl.configure(text=f"{_host.t(label_key)} {int(float(v))}%")
 
             s = ttk.Scale(row, from_=0, to=maxv, value=value, command=on_move, length=200)
             s.pack(side=tk.LEFT, padx=(8, 0))
             return val_lbl
 
         def _set_dim(v):
-            self._wp["dim"] = WP.clamp_dim(v)
+            _host._wp["dim"] = WP.clamp_dim(v)
             _preview()
 
         def _set_tint(v):
-            self._wp["tint"] = WP.clamp_tint(v)
+            _host._wp["tint"] = WP.clamp_tint(v)
             _preview()
 
-        _scale_row("cust_wp_dim", self._wp.get("dim", 40), WP.MAX_DIM_PCT, _set_dim)
-        _scale_row("cust_wp_tint", self._wp.get("tint", 0), WP.MAX_TINT, _set_tint)
+        _scale_row("cust_wp_dim", _host._wp.get("dim", 40), WP.MAX_DIM_PCT, _set_dim)
+        _scale_row("cust_wp_tint", _host._wp.get("tint", 0), WP.MAX_TINT, _set_tint)
         _refresh_wp_lbl()
         _refresh_warn()
 
@@ -2296,15 +2332,15 @@ class LRed:
             _cust_done[0] = True
             ok, probs = set_custom_palette(pal)
             if not ok:  # теоретически недостижимо: свотчи держат hex всех ключей
-                self._ui_set_status(self.t("wp_bad_theme_cfg"))
+                _host._ui_set_status(_host.t("wp_bad_theme_cfg"))
                 return
-            self.config.setdefault("ui", {})["custom_theme"] = {
+            _host.config.setdefault("ui", {})["custom_theme"] = {
                 "palette": dict(CUSTOM_PALETTE), "base": _base_from_lbl(base_var.get())}
-            self.config.setdefault("ui", {})["wallpaper"] = dict(self._wp)
+            _host.config.setdefault("ui", {})["wallpaper"] = dict(_host._wp)
             if probs:
                 log_error("custom theme saved with contrast warnings: " + "; ".join(probs[:4]))
-            self._set_theme(CUSTOM_KEY, save=True)  # пишет ui.theme + save_config
-            self._ui_set_status(self.t("cust_saved"))
+            _host._set_theme(CUSTOM_KEY, save=True)  # пишет ui.theme + save_config
+            _host._ui_set_status(_host.t("cust_saved"))
             win.destroy()
 
         def _cancel():
@@ -2313,16 +2349,16 @@ class LRed:
                 set_custom_palette(_pal_before)
             else:
                 clear_custom_palette()
-            self._wp.clear()
-            self._wp.update(_wp_before)
-            self._set_theme(_theme_before, save=False)
+            _host._wp.clear()
+            _host._wp.update(_wp_before)
+            _host._set_theme(_theme_before, save=False)
             win.destroy()
 
-        dlg(tk.Button(btns, text=self.t("set_save"), command=_save,
+        dlg(tk.Button(btns, text=_host.t("set_save"), command=_save,
                       bg=COLORS["accent"], fg=COLORS["accent_fg"], relief=tk.FLAT, cursor="hand2",
                       font=ui_font(9, "bold"), padx=14, pady=4),
             bg="accent", fg="accent_fg").pack(side=tk.RIGHT)
-        dlg(tk.Button(btns, text=self.t("set_cancel"), command=_cancel,
+        dlg(tk.Button(btns, text=_host.t("set_cancel"), command=_cancel,
                       bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
                       font=ui_font(9), padx=14, pady=4),
             bg="btn_bg", fg="fg").pack(side=tk.RIGHT, padx=(0, 8))
@@ -2330,18 +2366,18 @@ class LRed:
         def _destroyed(e=None):
             if e is not None and e.widget is not win:
                 return
-            self._cust_win = None
-            self._dialog_themed = []
+            _host._cust_win = None
+            _host._dialog_themed = []
             if not _cust_done[0]:
                 # закрыли крестом/Esc — то же, что «Отмена»
                 if _pal_before:
                     set_custom_palette(_pal_before)
                 else:
                     clear_custom_palette()
-                self._wp.clear()
-                self._wp.update(_wp_before)
+                _host._wp.clear()
+                _host._wp.update(_wp_before)
                 try:
-                    self._set_theme(_theme_before, save=False)
+                    _host._set_theme(_theme_before, save=False)
                 except Exception:
                     pass
 
@@ -2356,8 +2392,8 @@ class LRed:
         win.update_idletasks()
         try:
             w, h = win.winfo_reqwidth(), win.winfo_reqheight()
-            x = self.root.winfo_x() + max(0, (self.root.winfo_width() - w) // 2)
-            y = self.root.winfo_y() + max(0, (self.root.winfo_height() - h) // 3)
+            x = _host.root.winfo_x() + max(0, (_host.root.winfo_width() - w) // 2)
+            y = _host.root.winfo_y() + max(0, (_host.root.winfo_height() - h) // 3)
             win.geometry(f"+{x}+{y}")
         except Exception:
             pass
@@ -9230,17 +9266,23 @@ class LRed:
         # возвращает прежний шрифт, «Сохранить» пишет config.ui.font.
         dlg(tk.Label(win, text=self.t("set_font"), bg=COLORS["bg"], fg=COLORS["fg_secondary"],
                  font=ui_font(9)), bg="bg", fg="fg_secondary").pack(anchor="w", padx=16, pady=(6, 1))
-        _font_before = str(self.config.get("ui", {}).get("font") or "")
-        _font_labels = [self.t("set_font_auto")] + list_ui_families(self.root)
-        _font_keys = [""] + _font_labels[1:]
+        # v1.4.14: «Default» (вид до v1.4.12, Сегое UI) / «Авто» (подбор с
+        # кириллицей) / все семейства системы. None в конфиге теперь значит
+        # «Default», "auto" — «Авто» (как было записано в v1.4.12-13).
+        _raw_font = (self.config.get("ui", {}) or {}).get("font")
+        _font_before = "default" if not _raw_font else (
+            "auto" if _raw_font == "auto" else str(_raw_font))
+        _lbl_def, _lbl_auto = self.t("set_font_default"), self.t("set_font_auto")
+        _font_labels = [_lbl_def, _lbl_auto] + list_ui_families(self.root)
+        _font_keys = ["default", "auto"] + _font_labels[2:]
 
         def _font_family_from_lbl(lbl):
-            # подпись в комбобоксе -> семейство для config ("", если «Авто»)
-            return _font_keys[_font_labels.index(lbl)] if lbl in _font_labels else ""
+            # подпись в комбобоксе -> выбор для config ("default"/"auto"/семейство)
+            return _font_keys[_font_labels.index(lbl)] if lbl in _font_labels else "default"
 
         var_font = tk.StringVar(value=(
             _font_labels[_font_keys.index(_font_before)]
-            if _font_before in _font_keys else self.t("set_font_auto")))
+            if _font_before in _font_keys else _lbl_def))
         font_cmb = dlg(ttk.Combobox(win, textvariable=var_font, values=_font_labels,
                      state="readonly", font=ui_font(9),
                      style="Custom.TCombobox"))
@@ -9250,13 +9292,13 @@ class LRed:
                  bg="bg", fg="fg_secondary").pack(fill="x", padx=16)
 
         def _font_selected(_e=None):
-            fam = _font_family_from_lbl(var_font.get())
-            if apply_ui_font(fam, self.root):
+            choice = _font_family_from_lbl(var_font.get())
+            if apply_font_choice(choice, self.root):
                 self._ui_set_status(self.t("status_font", var_font.get()))
             else:
-                # семейство исчезло из системы, пока открыты настройки: откат в авто
-                var_font.set(self.t("set_font_auto"))
-                apply_ui_font("", self.root)
+                # семейство исчезло из системы, пока открыты настройки: откат в Default
+                var_font.set(_lbl_def)
+                apply_font_choice("default", self.root)
 
         font_cmb.bind("<<ComboboxSelected>>", _font_selected)
 
@@ -9323,14 +9365,21 @@ class LRed:
                                       font=ui_font(9, "bold"), anchor="w"),
                              bg="bg", fg="fg")
         theme_name_lbl.pack(anchor="w", padx=16, pady=(2, 0))
-        dlg(tk.Button(win, text=self.t("cust_open_editor"), command=self._open_custom_theme_editor,
-                      bg=COLORS["btn_bg"], fg=COLORS["fg"], relief=tk.FLAT, cursor="hand2",
-                      font=ui_font(9), padx=10, pady=3, anchor="w"),
-            bg="btn_bg", fg="fg").pack(anchor="w", padx=16, pady=(2, 0))
+        # v1.4.14: заметность — акцентная кнопка вместо тихой серой (настройки
+        # перегружены, «Свою тему» было легко не заметить)
+        dlg(tk.Button(win, text="✎ " + self.t("cust_open_editor"), command=self._open_custom_theme_editor,
+                      bg=COLORS["accent"], fg=COLORS["accent_fg"], relief=tk.FLAT, cursor="hand2",
+                      font=ui_font(9, "bold"), padx=10, pady=3, anchor="w"),
+            bg="accent", fg="accent_fg").pack(anchor="w", padx=16, pady=(2, 0))
 
         def _chip_rings():
             for k, ch in chips.items():
-                ring = COLORS["fg"] if k == self.theme_key else _chip_pal_of(k)["border"]
+                if k == self.theme_key:
+                    ring = _chip_pal_of(k)["accent"] if k == CUSTOM_KEY else COLORS["fg"]
+                elif k == CUSTOM_KEY:
+                    ring = _chip_pal_of(k)["accent"]   # заметность «Своей» (v1.4.14)
+                else:
+                    ring = _chip_pal_of(k)["border"]
                 ch.configure(highlightbackground=ring, highlightcolor=ring)
             theme_name_lbl.configure(text=self._theme_name(self.theme_key))
 
@@ -9409,10 +9458,12 @@ class LRed:
             self.config.setdefault("ui", {})["layout"] = self.layout_key
             # Тема: сохраняем выбранную (предпросмотр уже применён на лету)
             self.config.setdefault("ui", {})["theme"] = self.theme_key
-            # Шрифт (v1.4.12): предпросмотр уже применил семейство живьём —
-            # здесь только пишем его в конфиг; «Авто» — None (подбор при старте)
+            # Шрифт (v1.4.12/v1.4.14): предпросмотр уже применил выбор живьём —
+            # здесь только пишем его в конфиг: «Default» — None (старый вид при
+            # старте), «Авто» — "auto", имя — семейство.
             _font_choice = _font_family_from_lbl(var_font.get())
-            self.config.setdefault("ui", {})["font"] = _font_choice or None
+            self.config.setdefault("ui", {})["font"] = (
+                None if _font_choice == "default" else _font_choice)
             self.config.setdefault("soundcloud", {})["client_id"] = var_sc_cid.get().strip() or None
             # Кэш (v1.3.20): лимит и персистентность аудио между запусками
             try:
@@ -9439,7 +9490,7 @@ class LRed:
             log_info(f"[SETTINGS] loop={self.loop_enabled} repeat={self.repeat_one} rec={self.recommend_on_end} "
                      f"fb={self.fallback_enabled} as={self.auto_source} limit={self.fallback_limit} shuffle={self.shuffle_mode} "
                      f"resume={self.resume_enabled} icons={self.icon_mode} "
-                     f"theme={self.theme_key} font={_font_choice or 'auto'} "
+                     f"theme={self.theme_key} font={_font_choice or 'default'} "
                      f"yt18={self.yt18_enabled} cookies={'да' if self.yt_cookies else 'нет'} "
                      f"cache={self.cache_limit_mb}MB keep_audio={self.keep_audio_on_exit}")
             top.destroy()
@@ -9449,10 +9500,11 @@ class LRed:
             if self.theme_key != _theme_before_dialog:
                 self._set_theme(_theme_before_dialog, save=False)
             self._layout_var.set(self.layout_key)  # и режим интерфейса (v1.3.31)
-            # и шрифт (v1.4.12): предпросмотр красил живьём — откатываем
+            # и шрифт (v1.4.12/v1.4.14): предпросмотр красил живьём — откатываем
+            # ("default"/"auto"/семейство — apply_font_choice понимает все три)
             if _font_family_from_lbl(var_font.get()) != _font_before:
-                if not apply_ui_font(_font_before, self.root):
-                    apply_ui_font("", self.root)  # прежнее исчезло из системы — авто
+                if not apply_font_choice(_font_before, self.root):
+                    apply_font_choice("default", self.root)  # прежнее исчезло из системы — Default
             top.destroy()
 
         dlg(tk.Button(btns, text=self.t("set_save"), command=_save,
@@ -9575,7 +9627,9 @@ def main():
             try:
                 import wizard
                 wroot = tk.Tk()
-                ok = wizard.run_wizard(wroot, app_version=VERSION)
+                ok = wizard.run_wizard(
+                    wroot, app_version=VERSION,
+                    editor_cb=lambda host: LRed._open_custom_theme_editor(host))
                 wroot.destroy()
                 log_info(f"[INFO] Setup wizard finished={ok}")
             except Exception as e:

@@ -56,7 +56,7 @@ with open(_cfg_path, "w", encoding="utf-8") as _f:
 import main as M
 import wallpaper as WP
 from themes import (THEMES, THEME_ORDER, apply_theme, is_valid_theme, next_theme,
-                    validate_theme, CUSTOM_KEY, CUSTOM_PALETTE,
+                    validate_theme, CUSTOM_KEY, CUSTOM_PALETTE, CUSTOM_PLACEHOLDER,
                     set_custom_palette, clear_custom_palette, REQUIRED_KEYS, COLORS)
 
 M.messagebox.showerror = lambda *a, **k: None
@@ -451,6 +451,58 @@ check("E11 цикл: от custom -> первая встроенная",
       mp2.theme_key == THEME_ORDER[0])
 
 root2.destroy()
+
+# ============================================================
+# G. МАСТЕР: карточка «Своя тема» + редактор через хост-адаптер (v1.4.14)
+# ============================================================
+import wizard as _wiz
+clear_custom_palette()
+wiz_root = tk.Tk()
+wiz_root.withdraw()
+ROOT[0] = wiz_root
+_captured = []
+wz = _wiz.SetupWizard(wiz_root, editor_cb=lambda host: _captured.append(host))
+pump(0.4)
+check("G1 мастер: карточек тем 15 (14 + «Своя»)", len(wz._theme_cards) == 15)
+check("G2 мастер: карточка «Своя» есть, обводка акцентом заглушки",
+      CUSTOM_KEY in wz._theme_cards
+      and wz._theme_cards[CUSTOM_KEY].cget("highlightbackground")
+      == CUSTOM_PLACEHOLDER["accent"],
+      wz._theme_cards[CUSTOM_KEY].cget("highlightbackground"))
+check("G3 мастер: кнопка редактора акцентная",
+      str(wz._btn_cust.cget("bg")) == COLORS["accent"])
+wz._card_click(CUSTOM_KEY)(None)
+pump(0.3)
+check("G4 мастер: клик по пустой «Своей» открыл редактор (через editor_cb)",
+      len(_captured) == 1 and isinstance(_captured[0], _wiz._EditorHost))
+host = _captured[0]
+check("G5 хост: окно и конфиг мастера", host.root is wiz_root and host.config is wz.cfg)
+check("G6 хост: _wp с ключами обоев", set(host._wp) >= {"path", "mode", "dim", "tint"})
+check("G7 хост: строки редактора на языке мастера",
+      host.t("cust_title") == "Своя тема и фон"
+      and host._theme_name(CUSTOM_KEY) == "Своя тема")
+# редактор открывается НА ОКНЕ МАСТЕРА (общий метод LRed с хостом)
+M.LRed._open_custom_theme_editor(host)
+pump(0.5)
+_hw = getattr(host, "_cust_win", None)
+check("G8 редактор из мастера: окно открылось на root мастера",
+      _hw is not None and _hw.winfo_exists() and str(_hw.winfo_parent()) == ".")
+check("G9 редактор из мастера: предпросмотр включил custom у мастера",
+      wz.theme_key == CUSTOM_KEY and is_valid_theme(CUSTOM_KEY))
+check("G10 хост: рабочая палитра полная", set(host._cust_edit_pal) == set(REQUIRED_KEYS))
+_saveg = [b for b in _walk_buttons(_hw) if str(b.cget("text")) == host.t("set_save")]
+check("G11 кнопка «Сохранить» найдена", len(_saveg) == 1)
+if _saveg:
+    _saveg[0].invoke()
+    pump(0.4)
+    check("G12 сохранение из мастера: тема мастера = custom", wz.theme_key == CUSTOM_KEY)
+    check("G13 сохранение: конфиг мастера получил custom_theme и wallpaper",
+          isinstance(wz.cfg.get("ui", {}).get("custom_theme"), dict)
+          and len(wz.cfg["ui"]["custom_theme"].get("palette") or {}) == len(REQUIRED_KEYS)
+          and "wallpaper" in wz.cfg.get("ui", {}))
+clear_custom_palette()
+wz.cfg.setdefault("ui", {}).pop("custom_theme", None)
+wiz_root.destroy()
 
 # ============================================================
 # F. Статические врата

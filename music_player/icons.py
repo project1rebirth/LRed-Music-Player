@@ -105,10 +105,18 @@ def build_icons(mode="emoji"):
 _UI_FAMILY = None
 # Кэш автоподбора — не зависит от выбора пользователя
 _AUTO_FAMILY = None
-# Выбор пользователя из config.ui.font (None/"" = авто-подбор)
+# Выбор пользователя из config.ui.font (семейство из настроек)
 _USER_FAMILY = None
 # Общие именованные шрифты UI: (size, weight, slant) -> tkfont.Font
 _FONTS = {}
+
+# v1.4.14: «Default» — вид ДО v1.4.12: захардкоженный Segoe UI, Tk молча
+# подставлял фолбэк, если шрифта нет. Режимы выбора шрифта (_FONT_MODE):
+#   "default" — как раньше (дефолт для новых/старых конфигов);
+#   "auto"    — v1.4.12: честный подбор с кириллицей (Segoe UI -> Noto Sans -> ...);
+#   "custom"  — семейство, выбранное пользователем в настройках.
+DEFAULT_FAMILY = "Segoe UI"
+_FONT_MODE = "default"
 
 
 def _auto_family(root=None):
@@ -149,48 +157,88 @@ def _family_available(family, root=None):
 
 def ui_family(root=None):
     """Семейство шрифта для текста интерфейса.
-    Порядок: выбор пользователя (config.ui.font -> set_user_font) -> автоподбор."""
+    Порядок: выбор пользователя (config.ui.font -> set_user_font, только если
+    семейство реально установлено) -> режим: "default" — Segoe UI как до
+    v1.4.12 (Tk молча подставит фолбэк — вид ровно как раньше), "auto" —
+    честный подбор с кириллицей."""
     global _UI_FAMILY
     if _USER_FAMILY and _family_available(_USER_FAMILY, root):
         _UI_FAMILY = _USER_FAMILY
         return _UI_FAMILY
-    if _UI_FAMILY is None or _UI_FAMILY == _USER_FAMILY:
-        _UI_FAMILY = _auto_family(root)
+    if _FONT_MODE == "default":
+        _UI_FAMILY = DEFAULT_FAMILY
+        return _UI_FAMILY
+    _UI_FAMILY = _auto_family(root)
     return _UI_FAMILY
 
 
 def set_user_font(family, root=None):
     """Запоминает выбор пользователя (config.ui.font) ДО построения UI.
-    Незнакомое/пустое семейство сбрасывается в авто. -> True, если применено."""
-    global _USER_FAMILY
+    Незнакомое/пустое семейство сбрасывается в авто. -> True, если применено.
+    v1.4.14: перекрашивает уже созданные именованные шрифты — при рестарте
+    плеера стартовый set_font_mode("default") успевает покрасить их в Segoe UI,
+    а сохранённое семейство должно взять верх и на уже построенных шрифтах."""
+    global _USER_FAMILY, _UI_FAMILY, _FONT_MODE
     if family and _family_available(family, root):
         _USER_FAMILY = family
+        _FONT_MODE = "custom"
+        _UI_FAMILY = family
+        _retune(root)
         return True
     _USER_FAMILY = None
     return False
 
 
-def apply_ui_font(family, root=None):
-    """Живая смена шрифта интерфейса (v1.4.12, из окна настроек).
-    Все текстовые шрифты UI — общие именованные tkfont.Font (реестр _FONTS):
-    один configure(family=...) и Tk сам перерисовывает ВСЕ виджеты, ссылающиеся
-    на них, — без рестарта и пересоздания окна (тот же приём, что у живых тем).
-    family="" / None — вернуть авто-подбор. -> True, если применено."""
-    global _USER_FAMILY, _UI_FAMILY
-    if family:
-        if not _family_available(family, root):
-            return False
-        _USER_FAMILY = family
-        _UI_FAMILY = family
-    else:
-        _USER_FAMILY = None
-        _UI_FAMILY = _auto_family(root)
+def _retune(root=None):
+    """Переконфигурирует все общие именованные шрифты на текущее _UI_FAMILY —
+    Tk сам перерисовывает все виджеты, ссылающиеся на них (без рестарта)."""
     for f in _FONTS.values():
         try:
             f.configure(family=_UI_FAMILY)
         except Exception:
             pass  # шрифт-заглушка Tk — переживаем, остальные перекрасятся
+
+
+def set_font_mode(mode, root=None):
+    """Живое переключение режима шрифта: "default" (вид до v1.4.12) или "auto"
+    (подбор с кириллицей, v1.4.12). Выбор пользователя сбрасывается.
+    -> True (default/auto применяются всегда)."""
+    global _FONT_MODE, _USER_FAMILY, _UI_FAMILY
+    if mode not in ("default", "auto"):
+        return False
+    _FONT_MODE = mode
+    _USER_FAMILY = None
+    _UI_FAMILY = ui_family(root)
+    _retune(root)
     return True
+
+
+def apply_font_choice(choice, root=None):
+    """Живая смена шрифта по выбору из настроек (v1.4.14).
+    choice: None/''/'default' — «Default» (вид до v1.4.12); 'auto' — подбор
+    с кириллицей; иначе — имя семейства. -> True, если применено."""
+    global _FONT_MODE, _USER_FAMILY, _UI_FAMILY
+    if choice is None or str(choice) in ("", "default"):
+        return set_font_mode("default", root)
+    if str(choice) == "auto":
+        return set_font_mode("auto", root)
+    family = str(choice)
+    if not _family_available(family, root):
+        return False
+    _FONT_MODE = "custom"
+    _USER_FAMILY = family
+    _UI_FAMILY = family
+    _retune(root)
+    return True
+
+
+def apply_ui_font(family, root=None):
+    """Живая смена шрифта интерфейса (v1.4.12). family=""/None — авто-подбор.
+    Для вариантов настроек v1.4.14 («Default»/«Авто») используйте
+    apply_font_choice(). Все текстовые шрифты UI — общие именованные
+    tkfont.Font (реестр _FONTS): один configure(family=...) — и Tk
+    перерисовывает ВСЕ виджеты без рестарта (тот же приём, что у живых тем)."""
+    return apply_font_choice(family if family else "auto", root)
 
 
 def ui_font(size, weight="normal", slant="roman"):
@@ -202,7 +250,7 @@ def ui_font(size, weight="normal", slant="roman"):
     key = (int(size), weight, slant)
     f = _FONTS.get(key)
     if f is None:
-        fam = _UI_FAMILY or _auto_family()
+        fam = _UI_FAMILY or ui_family()
         f = tkfont.Font(family=fam, size=int(size), weight=weight, slant=slant)
         _FONTS[key] = f
     return f

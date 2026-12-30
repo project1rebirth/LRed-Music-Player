@@ -24,8 +24,10 @@ wizard — обратный импорт дал бы цикл). Свои стр�
 import tkinter as tk
 
 from utils import load_config, save_config, log_info, log_error
-from themes import THEMES, THEME_ORDER, apply_theme, is_valid_theme, COLORS
+from themes import (THEMES, THEME_ORDER, apply_theme, is_valid_theme, COLORS,
+                    CUSTOM_KEY, CUSTOM_PALETTE, CUSTOM_PLACEHOLDER)
 from cache_manager import cache_manager
+import wallpaper as WP
 from icons import load_font, ui_family, ui_font
 
 # Версия в подвале мастера: подставляется вызывающей стороной (main.py знает
@@ -51,7 +53,8 @@ WIZ = {
         "finish": "Готово ✓",
         "cancel": "Отмена",
         "t1_head": "Выберите тему оформления",
-        "t1_hint": "Клик по карточке — живой предпросмотр всего плеера.\nПотом можно сменить в любой момент: кнопка 🎨 или Ctrl+T.",
+        "t1_hint": "Клик по карточке — живой предпросмотр всего плеера.\nЛистание — колёсиком мыши. Сменить потом: кнопка 🎨 или Ctrl+T.",
+        "t1_cust_btn": "✎ Настроить свою тему и фон…",
         "t2_head": "Выберите язык интерфейса",
         "t2_hint": "Язык применяется сразу ко всему плееру.\nСменить позже: флажки в правом верхнем углу.",
         "lang_ru_sub": "Продолжить на русском",
@@ -73,7 +76,8 @@ WIZ = {
         "finish": "Finish ✓",
         "cancel": "Cancel",
         "t1_head": "Pick an interface theme",
-        "t1_hint": "Click a card for a live preview of the whole player.\nYou can change it later anytime: 🎨 button or Ctrl+T.",
+        "t1_hint": "Click a card for a live preview of the whole player.\nScroll with the mouse wheel. Change later anytime: 🎨 button or Ctrl+T.",
+        "t1_cust_btn": "✎ Customize theme & background…",
         "t2_head": "Choose interface language",
         "t2_hint": "The language applies instantly to the whole player.\nChange later: the flag buttons in the top-right corner.",
         "lang_ru_sub": "Продолжить на русском",
@@ -88,13 +92,126 @@ WIZ = {
 }
 
 
+# ============================================================
+# Редактор «Своя тема и фон» из МАСТЕРА (v1.4.14): редактор — общий метод
+# LRed._open_custom_theme_editor (main.py), он работает через узкий набор
+# хост-методов. _EditorHost подставляет мастеру свои окно/конфиг/перекраску:
+# окно редактора строится поверх мастера, предпросмотр красит мастер,
+# сохранение пишет конфиг мастера (его запишет «Готово»). Строки редактора
+# дублируются здесь — wizard самодостаточен (импорт main дал бы цикл).
+# ============================================================
+EDITOR_STRINGS = {
+    "ru": {
+        "cust_title": "Своя тема и фон",
+        "cust_base": "База:",
+        "cust_take_base": "Взять за основу",
+        "cust_group_bg": "Фоны",
+        "cust_group_text": "Текст",
+        "cust_group_accent": "Акцент",
+        "cust_group_panels": "Панели и границы",
+        "cust_contrast_ok": "Контраст: всё читабельно",
+        "cust_contrast_warn": "Контраст: {}",
+        "cust_wallpaper": "Фоновая картинка",
+        "cust_wp_none": "не выбрана",
+        "cust_wp_choose": "Файл...",
+        "cust_wp_clear": "Убрать",
+        "cust_wp_mode": "Режим:",
+        "wp_cover": "Заполнить",
+        "wp_tile": "Замостить",
+        "wp_center": "По центру",
+        "cust_wp_dim": "Затемнение:",
+        "cust_wp_tint": "Просвечивание панелей:",
+        "wp_open_err": "Не удалось открыть картинку",
+        "wp_bad_theme_cfg": "Собранная тема повреждена — включена Тёмная",
+        "cust_saved": "Своя тема сохранена",
+        "set_save": "Сохранить",
+        "set_cancel": "Отмена",
+    },
+    "en": {
+        "cust_title": "Custom theme & wallpaper",
+        "cust_base": "Base:",
+        "cust_take_base": "Use as base",
+        "cust_group_bg": "Backgrounds",
+        "cust_group_text": "Text",
+        "cust_group_accent": "Accent",
+        "cust_group_panels": "Panels & borders",
+        "cust_contrast_ok": "Contrast: everything readable",
+        "cust_contrast_warn": "Contrast: {}",
+        "cust_wallpaper": "Background image",
+        "cust_wp_none": "not set",
+        "cust_wp_choose": "File...",
+        "cust_wp_clear": "Remove",
+        "cust_wp_mode": "Mode:",
+        "wp_cover": "Fill",
+        "wp_tile": "Tile",
+        "wp_center": "Center",
+        "cust_wp_dim": "Dimming:",
+        "cust_wp_tint": "Panel transparency:",
+        "wp_open_err": "Could not open the image",
+        "wp_bad_theme_cfg": "Saved custom theme is broken — Dark enabled",
+        "cust_saved": "Custom theme saved",
+        "set_save": "Save",
+        "set_cancel": "Cancel",
+    },
+}
+
+
+class _EditorHost:
+    """Хост-адаптер: редактор «Своей темы» строит своё окно на root мастера,
+    предпросмотр красит мастер (apply_theme + _repaint), сохранение пишет
+    конфиг мастера. Обои в мастере не рендерятся (нет страниц вкладок) —
+    путь/режим/затемнение сохраняются и картинка включится в плеере после
+    «Готово»."""
+
+    def __init__(self, wizard):
+        self._w = wizard
+        self.root = wizard.root
+        self.config = wizard.cfg           # тот же dict — «Готово» запишет на диск
+        _wpc = (wizard.cfg.get("ui", {}) or {}).get("wallpaper") or {}
+        self._wp = {
+            "path": str(_wpc.get("path") or ""),
+            "mode": _wpc.get("mode") if _wpc.get("mode") in WP.MODES else "cover",
+            "dim": WP.clamp_dim(_wpc.get("dim", 40)),
+            "tint": WP.clamp_tint(_wpc.get("tint", 0)),
+        }
+        self._cust_win = None
+        self._cust_edit_pal = {}
+        self._dialog_themed = []
+
+    @property
+    def theme_key(self):
+        """Редактор читает текущую тему хоста (возврат при «Отмене»)."""
+        return self._w.theme_key
+
+    def t(self, key, *args):
+        s = EDITOR_STRINGS.get(self._w.lang, EDITOR_STRINGS["ru"]).get(key, key)
+        return s.format(*args) if args else s
+
+    def _theme_name(self, key):
+        return self._w._theme_label(key)
+
+    def _set_theme(self, key, save=True):
+        if not is_valid_theme(key):
+            key = "dark"
+        self._w.theme_key = key
+        apply_theme(key)
+        self._w._repaint()
+        if save:
+            self.config.setdefault("ui", {})["theme"] = key
+            save_config(self.config)
+
+    def _ui_set_status(self, msg):
+        log_info("[WIZARD] {}".format(msg))
+
+
 class SetupWizard:
     """Окно первого запуска: 3 шага, живой предпросмотр темы, выбор языка."""
 
-    def __init__(self, root, app_version=None):
+    def __init__(self, root, app_version=None, editor_cb=None):
         self.root = root
         self.cfg = load_config()
         self._app_version = app_version   # подпись версии в боковой панели
+        self._editor_cb = editor_cb       # открывашка редактора из main.py (v1.4.14)
 
         # Выбор по умолчанию: из конфига (или дефолты)
         t = self.cfg.get("ui", {}).get("theme") or self.cfg.get("theme") or "dark"
@@ -261,7 +378,7 @@ class SetupWizard:
         btn.bind("<Leave>", lambda _e: btn.configure(bg=COLORS[base_role]))
 
     # ------------------------------------------------------------
-    # Шаг 1: тема — карточки 3×3 с живым предпросмотром
+    # Шаг 1: тема — карточки в прокручиваемом холсте с живым предпросмотром
     # ------------------------------------------------------------
     def _build_step_theme(self):
         f = self._dereg(tk.Frame(self.content), bg="bg")
@@ -275,15 +392,41 @@ class SetupWizard:
         hint.pack(anchor="w", pady=(0, 10))
         self._t1_head, self._t1_hint = head, hint
 
-        grid = self._dereg(tk.Frame(f), bg="bg")
-        grid.pack()
+        # v1.4.14: кнопка редактора «Своей темы» — под подсказкой, заметная;
+        # холст с карточками занимает всё место между ней и кнопками окна
+        self._btn_cust = self._dereg(
+            tk.Button(f, text=self.L("t1_cust_btn"), command=self._open_editor,
+                      bg=COLORS["accent"], fg=COLORS["accent_fg"], relief=tk.FLAT,
+                      cursor="hand2", font=ui_font(9, "bold"), padx=10, pady=4,
+                      anchor="w"),
+            bg="accent", fg="accent_fg")
+        self._btn_cust.pack(side=tk.BOTTOM, anchor="w", pady=(6, 0))
+
+        # v1.4.14: прокручиваемый холст (колёсико + полоса). 15 карточек в
+        # фиксированном окне 780x500 были «обрубками»: правый столбец не
+        # влезал в ширину рядом с сайдбаром, нижний ряд — в высоту.
+        holder = self._dereg(tk.Frame(f), bg="bg")
+        holder.pack(fill="both", expand=True)
+        canvas = tk.Canvas(holder, bg=COLORS["bg"], highlightthickness=0, bd=0)
+        canvas.pack(side=tk.LEFT, fill="both", expand=True)
+        sb = self._dereg(tk.Scrollbar(holder, orient="vertical", command=canvas.yview),
+                         bg="bg")
+        sb.pack(side=tk.RIGHT, fill="y")
+        canvas.configure(yscrollcommand=sb.set)
+        self._theme_canvas = canvas
+        grid = self._dereg(tk.Frame(canvas), bg="bg")
+        canvas.create_window((0, 0), window=grid, anchor="nw", tags="inner")
+        grid.bind("<Configure>",
+                  lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+
         self._theme_cards = {}
         self._theme_name_labels = {}
-        # v1.4.11: тем 14 (новогодний блок) — сетка 4 колонки карточками
-        # чуть уже/ниже, чтобы всё влезло в фиксированное окно 780x500
-        _cols = 3 if len(THEME_ORDER) <= 9 else 4
-        for i, key in enumerate(THEME_ORDER):
-            pal = THEMES[key]
+        # v1.4.14: 3 колонки — 4-я не влезала в ширину контента (530px);
+        # высота добирается прокруткой
+        _cols = 3
+
+        def _add_card(key, pal):
+            i = len(self._theme_cards)
             rr, cc = divmod(i, _cols)
             cell = tk.Frame(grid, bg=COLORS["bg"])
             cell.grid(row=rr, column=cc, padx=6, pady=6)
@@ -310,12 +453,54 @@ class SetupWizard:
             self._theme_name_labels[key] = nm
             self._theme_cards[key] = card
             card.bind("<Button-1>", self._card_click(key))
+            card.bind("<Double-Button-1>", lambda _e, k=key: self._card_dbl(k))
             card.bind("<Enter>", self._card_hover(key))
             card.bind("<Leave>", self._card_hover(None))
+
+        for key in THEME_ORDER:
+            _add_card(key, THEMES[key])
+        # 15-я карточка «Своя тема» (v1.4.14 — в мастере, как в галерее тем):
+        # собранная палитра или заглушка; клик — предпросмотр (или редактор,
+        # если пусто), двойной — редактор всегда
+        _cust_pal = dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else dict(CUSTOM_PLACEHOLDER)
+        _add_card(CUSTOM_KEY, _cust_pal)
+
+        # колёсико: на холст и всех детей (карточки съедают события колеса)
+        def _wheel(e):
+            delta = getattr(e, "delta", 0) or 0
+            if getattr(e, "num", None) == 4 or delta > 0:
+                canvas.yview_scroll(-2, "units")
+            elif getattr(e, "num", None) == 5 or delta < 0:
+                canvas.yview_scroll(2, "units")
+            return "break"
+
+        def _bind_wheel(w):
+            w.bind("<MouseWheel>", _wheel, add="+")
+            w.bind("<Button-4>", _wheel, add="+")
+            w.bind("<Button-5>", _wheel, add="+")
+            for ch in w.winfo_children():
+                _bind_wheel(ch)
+
+        _bind_wheel(grid)
+        canvas.bind("<MouseWheel>", _wheel, add="+")
+        canvas.bind("<Button-4>", _wheel, add="+")
+        canvas.bind("<Button-5>", _wheel, add="+")
 
         self._theme_ui_hooks.append(self._paint_theme_cards)
         self._paint_theme_cards()
         return f
+
+    def _card_dbl(self, key):
+        """Двойной клик по «Своей» — редактор всегда (и когда палитра собрана)."""
+        if key == CUSTOM_KEY:
+            self._open_editor()
+
+    def _open_editor(self):
+        """Редактор «Своя тема и фон» (общий с ⚙) поверх мастера."""
+        if self._editor_cb is None:
+            log_error("wizard: editor_cb недоступен — «Своя тема» настраивается в ⚙ плеера")
+            return
+        self._editor_cb(_EditorHost(self))
 
     def _card_hover(self, key):
         def handler(_e):
@@ -324,26 +509,34 @@ class SetupWizard:
             return None
         return handler
 
+    def _pal_of(self, key):
+        """Палитра карточки: встроенная тема или «Своя» (заглушка, если пусто)."""
+        if key in THEMES:
+            return THEMES[key]
+        return dict(CUSTOM_PALETTE) if CUSTOM_PALETTE else dict(CUSTOM_PLACEHOLDER)
+
     def _paint_theme_cards(self):
         """Обводки и подписи карточек тем. v1.4.12: выбранная тема — обводка
         СВОИМ акцентом и «✓ Имя» цветом акцента (раньше у всех был одинаковый
         белый ободок COLORS["fg"]), курсор — светлая нейтральная обводка,
-        остальные — их border."""
+        остальные — их border. v1.4.14: карточка «Своя» всегда с акцентной
+        обводкой — заметность, как у акцентной кнопки редактора."""
         hover = getattr(self, "_hover_key", None)
         for k, c in self._theme_cards.items():
-            if k == self.theme_key:
-                ring = THEMES[k]["accent"]
+            pal = self._pal_of(k)
+            if k == self.theme_key or k == CUSTOM_KEY:
+                ring = pal["accent"]
             elif k == hover:
-                ring = THEMES[k]["fg_secondary"]
+                ring = pal["fg_secondary"]
             else:
-                ring = THEMES[k]["border"]
+                ring = pal["border"]
             try:
                 c.configure(highlightbackground=ring, highlightcolor=ring)
                 label = self._theme_label(k)
                 self._theme_name_labels[k].configure(
                     text=("✓ " + label) if k == self.theme_key else label,
-                    fg=THEMES[k]["accent"] if k == self.theme_key
-                    else THEMES[k]["fg_secondary"])
+                    fg=pal["accent"] if k == self.theme_key
+                    else pal["fg_secondary"])
             except tk.TclError:
                 pass
 
@@ -355,18 +548,21 @@ class SetupWizard:
                    "forest": "Лес", "gta6": "GTA VI", "cyber": "Киберпанк",
                    "garland": "Гирлянда", "candycane": "Палочка-конфета",
                    "snow": "Снежная", "mandarin": "Мандариновая",
-                   "nynight": "Новогодняя ночь"},
+                   "nynight": "Новогодняя ночь", "custom": "Своя тема"},
             "en": {"dark": "Dark", "black": "Black (OLED)", "light": "Light",
                    "latte": "Latte", "ocean": "Ocean", "sunset": "Synthwave",
                    "forest": "Forest", "gta6": "GTA VI", "cyber": "Cyberpunk",
                    "garland": "Garland", "candycane": "Candy Cane",
                    "snow": "Snowy", "mandarin": "Tangerine",
-                   "nynight": "New Year Night"},
+                   "nynight": "New Year Night", "custom": "Custom theme"},
         }
         return names.get(self.lang, names["ru"]).get(key, key)
 
     def _card_click(self, key):
         def handler(_e):
+            if key == CUSTOM_KEY and not CUSTOM_PALETTE:
+                self._open_editor()   # ещё не собрана — клик открывает редактор
+                return "break"
             self.theme_key = key
             apply_theme(key)          # живой предпросмотр: весь мастер перекрашивается
             self._repaint()
@@ -611,6 +807,8 @@ class SetupWizard:
         # Шаг 1
         self._t1_head.configure(text=self.L("t1_head"))
         self._t1_hint.configure(text=self.L("t1_hint"))
+        if hasattr(self, "_btn_cust"):
+            self._btn_cust.configure(text=self.L("t1_cust_btn"))
         # Шаг 2
         self._t2_head.configure(text=self.L("t2_head"))
         self._t2_hint.configure(text=self.L("t2_hint"))
@@ -645,10 +843,12 @@ def needs_setup(cfg):
     return not bool(cfg.get("setup_done"))
 
 
-def run_wizard(root, app_version=None):
+def run_wizard(root, app_version=None, editor_cb=None):
     """Показать мастера в данном Tk-корне и вернуть True, если дошёл до «Готово».
     app_version: версия плеера для подписи в подвале (main.py передаёт свой VERSION;
-    None — остаётся дефолт WIZ_VERSION, актуальный на момент релиза мастера)."""
-    w = SetupWizard(root, app_version=app_version)
+    None — остаётся дефолт WIZ_VERSION, актуальный на момент релиза мастера).
+    editor_cb: открывашка редактора «Своей темы» из main.py —
+    lambda host: LRed._open_custom_theme_editor(host) (v1.4.14)."""
+    w = SetupWizard(root, app_version=app_version, editor_cb=editor_cb)
     root.mainloop()
     return w.finished

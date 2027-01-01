@@ -141,14 +141,18 @@ def extract_cover(src_path, dest_dir):
         os.makedirs(dest_dir, exist_ok=True)
         with open(tmp, "wb") as f:
             f.write(data)
+        # v1.4.16: normalize_import под try — обложка, которую mutagen
+        # прочитал, но PIL не открыл (кривые байты), раньше поднимала
+        # исключение в воркер обоев; теперь тихий None, обои не трогаются.
+        dest = normalize_import(tmp, dest_dir, "_auto_cover.png")
+        return dest
     except Exception:
         return None
-    dest = normalize_import(tmp, dest_dir, "_auto_cover.png")
-    try:
-        os.remove(tmp)
-    except OSError:
-        pass
-    return dest
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def _cover(img, w, h):

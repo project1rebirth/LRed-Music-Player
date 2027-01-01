@@ -166,7 +166,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.15"
+VERSION = "1.4.16"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -1348,6 +1348,10 @@ class LRed:
             self.positions.pop(next(iter(self.positions)), None)
         pcfg["positions"] = self.positions
         self._pos_resume_hint = None   # (seq, sec) — подсказка «Продолжаю с …»
+        # v1.4.16: стейт автосейва «что играет» (тик в _schedule_ui_update).
+        # sig — последняя записанная на диск сигнатура состояния
+        # (play_seq, длина очереди, idx, бакет позиции //10)
+        self._autosave_sig = None
 
         # Лента рекомендаций (v1.3.21): жанр/период переживают перезапуск
         fcfg = self.config.get("feed", {})
@@ -5204,6 +5208,46 @@ class LRed:
         except Exception as e:
             log_error("Resume snapshot", e)
 
+    def _autosave_playback(self):
+        """v1.4.16: сброс «что играет» на диск БЕЗ выхода из программы.
+        Раньше снапшот очереди/позиции писался только в on_close — внезапный
+        power off откатывал восстановление к прошлому «чистому» запуску.
+        Теперь та же пара вызовов, что в on_close, выполняется прямо во
+        время слушания; save_config атомарен (tmp + os.replace + .bak),
+        обрыв посреди записи конфиг не портит."""
+        self._remember_position_save()
+        self._save_resume_snapshot()
+        save_config(self.config)
+
+    def _autosave_playback_tick(self):
+        """Тик автосейва (вызывается из _schedule_ui_update раз в 250 мс,
+        главный поток Tk — те же потоки, что у on_close, гонок нет).
+
+        Пишет ТОЛЬКО при изменениях: пауза без прогресса диск не дёргает.
+          - смена трека/очереди (_play_seq, длина списка, idx) — сразу;
+          - дальше — каждые ~10 с прослушанной позиции (int(pos // 10));
+          - потеря при обрыве питания ≤ 10 с позиции.
+        Любое исключение гасится: тик не должен ронять UI-цикл."""
+        try:
+            track = self.player.current_track or {}
+            if not isinstance(track, dict) or not track.get("title"):
+                return
+            try:
+                pos, _ = self.player.get_progress()
+                pos = float(pos or 0)
+                if pos != pos:            # NaN-страховка
+                    pos = 0.0
+            except Exception:
+                pos = 0.0
+            sig = (self._play_seq, len(self.current_results or ()),
+                   self.current_track_idx, int(pos // 10))
+            if sig == self._autosave_sig:
+                return
+            self._autosave_sig = sig
+            self._autosave_playback()
+        except Exception as e:
+            log_error("Autosave tick", e)
+
     def _on_track_end(self):
         """Трек закончился сам — работает нормальная очередь."""
         # v1.4.6 Last.fm: сколько реально прозвучало — решает правило скроббла
@@ -7266,6 +7310,9 @@ class LRed:
                     self.lyrics_panel.update_position(pos)
                 except tk.TclError:
                     pass
+        # v1.4.16: автосейв «что играет» — power off больше не откатывает
+        # очередь/позицию к прошлому чистому выходу (пишет только при изменениях)
+        self._autosave_playback_tick()
         # v1.4.0: умная предзагрузка следующего трека (сам стережёт порог)
         self._update_job = self.root.after(250, self._schedule_ui_update)
 

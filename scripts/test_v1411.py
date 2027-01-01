@@ -555,7 +555,7 @@ need_keys = ["src_auto_label", "searching_auto", "auto_search_note",
 missing = [k for k in need_keys
            if k not in M.I18N.get("ru", {}) or k not in M.I18N.get("en", {})]
 check("I1 i18n: все новые ключи в RU и EN", not missing, str(missing))
-check("I2 VERSION = 1.4.15", M.VERSION == "1.4.15", M.VERSION)
+check("I2 VERSION = 1.4.16", M.VERSION == "1.4.16", M.VERSION)
 src = open(os.path.join(PROJ, "main.py"), encoding="utf-8").read()
 check("I3 комбобокс: «Авто» первой строкой",
       'values=[self.t("src_auto_label")] +' in src)

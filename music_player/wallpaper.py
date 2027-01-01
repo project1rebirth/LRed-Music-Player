@@ -53,8 +53,10 @@ def clamp_tint(v):
         return 0
 
 
-def normalize_import(src_path, dest_dir):
+def normalize_import(src_path, dest_dir, dest_name="wallpaper.png"):
     """Копирует выбранную картинку в каталог конфига: RGB, <= MAX_DIM, PNG.
+    dest_name — имя итогового файла (v1.4.15: "_auto_cover.png" для обоев
+    из обложки трека, чтобы не затирать пользовательский wallpaper.png).
     Возвращает путь или None (не открылась как картинка)."""
     try:
         img = Image.open(src_path)
@@ -68,10 +70,84 @@ def normalize_import(src_path, dest_dir):
         img = img.resize((max(1, int(w * k)), max(1, int(h * k))), Image.LANCZOS)
     try:
         os.makedirs(dest_dir, exist_ok=True)
-        dest = os.path.join(dest_dir, "wallpaper.png")
+        dest = os.path.join(dest_dir, dest_name or "wallpaper.png")
         img.save(dest, "PNG")
     except Exception:
         return None
+    return dest
+
+
+def extract_cover(src_path, dest_dir):
+    """v1.4.15 «Обложка-фон»: извлекает встроенную обложку из аудиофайла
+    (mp3 ID3 APIC / flac pictures / m4a covr / ogg metadata_block_picture)
+    и прогоняет через normalize_import (RGB, <= MAX_DIM, PNG).
+    Возвращает путь к PNG или None (обложки нет / файл не открылся).
+    mutagen уже в requirements — новых зависимостей нет."""
+    data = None
+    try:
+        from mutagen import File as _MutagenFile
+        m = None
+        try:
+            m = _MutagenFile(src_path)
+        except Exception:
+            # HeaderNotFoundError и т.п. — файл без аудиопотока (например,
+            # mp3 из одного ID3-тега): теги всё ещё можно прочитать напрямую
+            m = None
+        tags = getattr(m, "tags", None)
+        pics = getattr(m, "pictures", None) or []   # FLAC: нативные Picture
+        if not pics and tags is None:
+            try:
+                from mutagen.id3 import ID3 as _ID3
+                tags = _ID3(src_path)
+            except Exception:
+                return None
+        if pics:
+            data = pics[0].data
+        elif tags is not None:
+            try:
+                apics = tags.getall("APIC") if hasattr(tags, "getall") else []
+            except Exception:
+                apics = []
+            if apics:                                # mp3: ID3 APIC
+                data = apics[0].data
+            else:
+                try:
+                    covr = tags.get("covr")          # m4a/mp4: MP4Cover
+                except Exception:
+                    covr = None
+                if covr:
+                    try:
+                        data = bytes(covr[0])
+                    except Exception:
+                        data = None
+                if not data:
+                    try:
+                        blk = tags.get("metadata_block_picture")  # ogg/opus
+                    except Exception:
+                        blk = None
+                    if blk:
+                        try:
+                            import base64
+                            from mutagen.flac import Picture as _Pic
+                            data = _Pic(base64.b64decode(blk[0])).data
+                        except Exception:
+                            data = None
+    except Exception:
+        return None
+    if not data:
+        return None
+    tmp = os.path.join(dest_dir, "_cover_raw.bin")
+    try:
+        os.makedirs(dest_dir, exist_ok=True)
+        with open(tmp, "wb") as f:
+            f.write(data)
+    except Exception:
+        return None
+    dest = normalize_import(tmp, dest_dir, "_auto_cover.png")
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
     return dest
 
 

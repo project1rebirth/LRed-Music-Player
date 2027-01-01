@@ -103,6 +103,7 @@ jobs:
             test_v1411.py \
             audit_v1411.py \
             test_progress_markers.py \
+            test_cover_session.py \
             smoke_picker.py \
             smoke_lyrics.py \
           ; do

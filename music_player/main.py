@@ -166,7 +166,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.14"
+VERSION = "1.4.15"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -539,6 +539,13 @@ I18N = {
         "cust_wp_tint": "Просвечивание панелей:",
         "wp_open_err": "Не удалось открыть картинку",
         "wp_bad_theme_cfg": "Собранная тема повреждена — включена Тёмная",
+        # v1.4.15: обложка-фон, восстановление очереди, память позиций
+        "wp_auto": "Фон из обложки трека",
+        "wp_auto_active": "Обложка текущего трека",
+        "wp_auto_hint": "Обои автоматически меняются под обложку играющего трека (режим/затемнение выше — те же)",
+        "set_qrestore": "Восстанавливать очередь при запуске (вместе с последним треком)",
+        "set_posmem": "Помнить позицию треков (подкасты: продолжить с 37:12)",
+        "pos_resume": "Продолжаю с {}",
         "cust_saved": "Своя тема сохранена",
         "set_theme": "Тема интерфейса:",
         # v1.3.32: вид интерфейса — три настоящие раскладки
@@ -919,6 +926,13 @@ I18N = {
         "cust_wp_tint": "Panel transparency:",
         "wp_open_err": "Could not open the image",
         "wp_bad_theme_cfg": "Saved custom theme is broken — Dark enabled",
+        # v1.4.15: cover wallpaper, queue restore, position memory
+        "wp_auto": "Track cover as wallpaper",
+        "wp_auto_active": "Current track's cover",
+        "wp_auto_hint": "Wallpaper follows the playing track's cover art (mode/dim above still apply)",
+        "set_qrestore": "Restore queue on launch (together with the last track)",
+        "set_posmem": "Remember track positions (podcasts: resume at 37:12)",
+        "pos_resume": "Resuming at {}",
         "cust_saved": "Custom theme saved",
         "set_theme": "Interface theme:",
         # v1.3.32: interface shells
@@ -1267,6 +1281,10 @@ class LRed:
             "mode": _wpc.get("mode") if _wpc.get("mode") in WP.MODES else "cover",
             "dim": WP.clamp_dim(_wpc.get("dim", 40)),
             "tint": WP.clamp_tint(_wpc.get("tint", 0)),
+            # v1.4.15: «Фон из обложки трека» — auto_path это нормализованная
+            # обложка (_auto_cover.png); path остаётся пользовательским выбором
+            "auto": bool(_wpc.get("auto", False)),
+            "auto_path": str(_wpc.get("auto_path") or ""),
         }
         self._wp_photo = None        # GC-ссылка на PhotoImage элемента
         self._wp_element = None      # имя текущего ttk-элемента
@@ -1319,6 +1337,17 @@ class LRed:
         self.resume_enabled = bool(pcfg.get("resume", True))
         self._resume_start_at = None   # секунда старта предзагруженного трека
         self._resume_pending = False   # карточка предзагружена, ждём ▶
+        # v1.4.15: восстановление очереди + память позиций треков.
+        # positions живёт прямо в config.playback (тот же dict) — все
+        # обновления персистятся общим save_config() без лишних записей.
+        self.queue_restore_enabled = bool(pcfg.get("restore_queue", True))
+        self.remember_positions = bool(pcfg.get("remember_positions", True))
+        _poscfg = pcfg.get("positions")
+        self.positions = dict(_poscfg) if isinstance(_poscfg, dict) else {}
+        while len(self.positions) > 200:      # страховка от ручных правок конфига
+            self.positions.pop(next(iter(self.positions)), None)
+        pcfg["positions"] = self.positions
+        self._pos_resume_hint = None   # (seq, sec) — подсказка «Продолжаю с …»
 
         # Лента рекомендаций (v1.3.21): жанр/период переживают перезапуск
         fcfg = self.config.get("feed", {})
@@ -1687,6 +1716,17 @@ class LRed:
     # с новым именем (lred.bgN), layout переключается на свежий; прежние
     # элементы остаются неиспользуемыми (стоимость — запись в стиле).
     # ============================================================
+    def _wp_effective_path(self):
+        """v1.4.15: какой файл рисовать на обоях. Авто-режим «Фон из обложки»
+        имеет приоритет, если обложка уже готова; иначе пользовательская
+        картинка (или пусто — обоев нет)."""
+        wp = getattr(self, "_wp", None)
+        if wp and wp.get("auto"):
+            ap = wp.get("auto_path") or ""
+            if ap and os.path.exists(ap):
+                return ap
+        return (wp.get("path") if wp else "") or ""
+
     def _wallpaper_integrate(self, retint=True):
         """Синхронизирует обои с состоянием self._wp и текущей палитрой.
         retint=True — палитра только что восстановлена apply_theme(), можно
@@ -1695,7 +1735,7 @@ class LRed:
         if wp is None:
             return
         style = ttk.Style()
-        path = wp.get("path") or ""
+        path = self._wp_effective_path()
         active = bool(path) and os.path.exists(path)
         if not active:
             self._wp_photo = None
@@ -1766,7 +1806,7 @@ class LRed:
         if event.widget is not self.root:
             return
         wp = getattr(self, "_wp", None)
-        if not wp or not (wp.get("path") and os.path.exists(wp.get("path") or "")):
+        if not wp or not self._wp_effective_path():
             return
         key = (event.width, event.height)
         if getattr(self, "_wp_size_key", None) == key:
@@ -2238,7 +2278,11 @@ class LRed:
         wp_path_lbl.pack(anchor="w", padx=(8, 0))
 
         def _refresh_wp_lbl():
-            name = os.path.basename(_host._wp.get("path") or "") or _host.t("cust_wp_none")
+            # v1.4.15: в авто-режиме честно показываем, что рисует обложка трека
+            if _host._wp.get("auto") and _host._wp.get("auto_path"):
+                name = _host.t("wp_auto_active")
+            else:
+                name = os.path.basename(_host._wp.get("path") or "") or _host.t("cust_wp_none")
             wp_path_lbl.configure(text=name)
 
         def _preview():
@@ -2293,6 +2337,38 @@ class LRed:
             _preview()
 
         wp_mode.bind("<<ComboboxSelected>>", _wp_mode_change)
+
+        # v1.4.15: «Фон из обложки трека» — обои автоматически меняются под
+        # обложку играющего трека (локальные файлы: встроенная обложка через
+        # WP.extract_cover, стримы: artwork_url из кэша обложек). Выключено —
+        # пользовательская картинка возвращается немедленно.
+        wp_auto_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        wp_auto_row.pack(fill="x", padx=16, pady=(6, 0))
+        wp_auto_var = tk.BooleanVar(value=bool(_host._wp.get("auto")))
+
+        def _wp_auto_toggle():
+            on = bool(wp_auto_var.get())
+            _host._wp["auto"] = on
+            if not on:
+                _host._wp["auto_path"] = ""
+                _refresh_wp_lbl()
+                _preview()
+            else:
+                _refresh_wp_lbl()
+                _host._wallpaper_auto_apply(_host.player.current_track or {})
+                _preview()
+
+        dlg(tk.Checkbutton(wp_auto_row, text=_host.t("wp_auto"), variable=wp_auto_var,
+                           command=_wp_auto_toggle, bg=COLORS["bg"], fg=COLORS["fg"],
+                           selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
+                           activeforeground=COLORS["fg"], highlightthickness=0,
+                           font=ui_font(9), anchor="w"),
+            bg="bg", fg="fg", selectcolor="bg_tertiary",
+            activebackground="bg", activeforeground="fg").pack(fill="x")
+        dlg(tk.Label(wp_auto_row, text=_host.t("wp_auto_hint"), bg=COLORS["bg"],
+                     fg=COLORS["fg_secondary"], font=ui_font(8), anchor="w",
+                     wraplength=430, justify=tk.LEFT),
+            bg="bg", fg="fg_secondary").pack(fill="x", padx=(20, 0))
 
         # затемнение (0..80) и просвечивание панелей (0..60)
         def _scale_row(label_key, value, maxv, apply):
@@ -4943,9 +5019,31 @@ class LRed:
             return
         if track.get("source") not in SOURCE_KEYS:
             return
-        self.current_results = [track]
-        self.current_track_idx = 0
-        self.playlist_context = "search"
+        # v1.4.15: вся очередь вместо одного трека (если включено и очередь живая)
+        restored = False
+        if getattr(self, "queue_restore_enabled", False):
+            q = last.get("queue") or []
+            if isinstance(q, list) and len(q) > 1:
+                tracks = [t for t in q if isinstance(t, dict)
+                          and t.get("source") in SOURCE_KEYS and t.get("title")]
+                if len(tracks) > 1:
+                    self.current_results = tracks
+                    try:
+                        idx = int(last.get("idx") or 0)
+                    except (TypeError, ValueError):
+                        idx = 0
+                    # текущий — тот, что играл при выходе (поле last.track)
+                    cur_key = self._pos_key(track)
+                    match = next((i for i, t in enumerate(tracks)
+                                  if self._pos_key(t) == cur_key), -1)
+                    self.current_track_idx = (match if match >= 0 else
+                                              (idx if 0 <= idx < len(tracks) else 0))
+                    self.playlist_context = "search"
+                    restored = True
+        if not restored:
+            self.current_results = [track]
+            self.current_track_idx = 0
+            self.playlist_context = "search"
         # Стримы (радио) живут «в моменте» — позиции у них нет, ищем с нуля
         # v1.3.30-фикс: конвертация под try — ручная правка config.json
         # (position: "abc") раньше валила __init__ и плеер не стартовал.
@@ -4955,6 +5053,11 @@ class LRed:
             pos = 0.0
         self._resume_start_at = pos if (track.get("source") != "stream" and pos > 1) else None
         self._resume_pending = True
+        if restored and hasattr(self, "queue_tree"):
+            try:
+                self._refresh_queue_panel()
+            except Exception:
+                pass
         self.track_label.configure(text=self.t("resume_card", track["title"][:70]))
         self.artist_label.configure(text=self._artist_line(track))
         log_info(f"[RESUME] preload: {track.get('artist', '')} — {track.get('title', '')[:40]} "
@@ -4965,25 +5068,139 @@ class LRed:
             return self.t("resume_status", self._fmt_time(self._resume_start_at))
         return self.t("resume_status", "0:00")
 
+    # ============================================================
+    # v1.4.15: память позиций треков + обои из обложки трека
+    # ============================================================
+    def _pos_key(self, track):
+        """Стабильный ключ трека для памяти позиций: url или source|artist|title."""
+        if not isinstance(track, dict):
+            return None
+        k = str(track.get("url") or "").strip()
+        if not k:
+            k = "{}|{}|{}".format(track.get("source", ""), track.get("artist", ""),
+                                  track.get("title", "")).strip("|")
+        return k or None
+
+    def _remember_position_save(self):
+        """Уходящий трек запоминает позицию (клик на другой трек / выход).
+        <30 сек или >95% длительности — запись стирается (не дослушал /
+        дослушал). Стримы позиций не имеют. Потолок — 200 треков (LRU:
+        словарь хранит порядок обращения, старейший вытесняется)."""
+        if not getattr(self, "remember_positions", False):
+            return
+        try:
+            track = self.player.current_track or {}
+            if not isinstance(track, dict) or track.get("source") == "stream":
+                return
+            if not track.get("source") or not track.get("title"):
+                return
+            pos, dur = self.player.get_progress()
+            pos = float(pos or 0)
+            dur = float(dur or 0)
+            key = self._pos_key(track)
+            if not key:
+                return
+            if pos < 30 or (dur > 0 and pos / dur > 0.95):
+                self.positions.pop(key, None)
+                return
+            self.positions.pop(key, None)      # перезапись в конец словаря (LRU)
+            self.positions[key] = round(pos, 1)
+            while len(self.positions) > 200:
+                self.positions.pop(next(iter(self.positions)), None)
+        except Exception as e:
+            log_error("Position memory: save", e)
+
+    def _remember_position_for(self, idx):
+        """Сохранённая позиция трека idx (сек) или None.
+        Возобновление последнего трека (⏵ карточка) важнее — оно уже несёт
+        свою секунду; стримы пропускаются; «дослушанные» (>95%) не возврат."""
+        if not getattr(self, "remember_positions", False):
+            return None
+        if getattr(self, "_resume_pending", False):
+            return None
+        try:
+            if not (0 <= idx < len(self.current_results)):
+                return None
+            tr = self.current_results[idx]
+            if not isinstance(tr, dict) or tr.get("source") == "stream":
+                return None
+            pos = float(self.positions.get(self._pos_key(tr)) or 0)
+            if pos < 30:
+                return None
+            dur = float(tr.get("duration") or 0)
+            if dur > 0 and pos / dur > 0.95:
+                return None
+            return round(pos, 1)
+        except Exception:
+            return None
+
+    def _wallpaper_auto_apply(self, track):
+        """Обложка трека -> обои (если включён тумблер «Фон из обложки»).
+        Тяжёлое (чтение тегов / скачивание) — в worker-потоке; Tk трогаем
+        только через _ui. Ничего не нашлось — обои не трогаем."""
+        wp = getattr(self, "_wp", None)
+        if not wp or not wp.get("auto") or not isinstance(track, dict):
+            return
+        if not track.get("title"):
+            return
+        threading.Thread(target=self._wallpaper_auto_worker,
+                         args=(dict(track), self._play_seq), daemon=True).start()
+
+    def _wallpaper_auto_worker(self, track, seq):
+        try:
+            src = None
+            if track.get("source") == "local":
+                src = WP.extract_cover(track.get("url") or "",
+                                       str(APP_DIR / "backgrounds"))
+            elif track.get("artwork_url"):
+                src = self._resolve_cover_path(track)   # кэш обложек / скачивание
+            if not src or seq != self._play_seq:
+                return                                  # трек сменился — тихо уходим
+            self._ui(lambda p=str(src): self._wallpaper_auto_set(p))
+        except Exception as e:
+            log_error("Wallpaper auto", e)
+
+    def _wallpaper_auto_set(self, path):
+        wp = getattr(self, "_wp", None)
+        if not wp or not wp.get("auto") or not path or not os.path.exists(path):
+            return
+        if wp.get("auto_path") == path:
+            return
+        wp["auto_path"] = path
+        self._wallpaper_integrate(retint=True)
+
     def _save_resume_snapshot(self):
         """Снапшот «что играет» для возобновления: вызывается при выходе.
         Данные пишутся в self.config — сам файл сохраняет save_config(),
         который on_close зовёт сразу после этого."""
         try:
+            # v1.4.15: пишем точечно в playback — остальные ключи (gapless,
+            # remember_positions, positions, restore_queue) больше не затираются
+            _pb = self.config.setdefault("playback", {})
             if not self.resume_enabled:
                 # Возобновление выключено — последний трек не запоминаем
-                self.config.setdefault("playback", {}).pop("last", None)
+                _pb.pop("last", None)
                 return
             track = self.player.current_track or {}
             if not isinstance(track, dict) or not track.get("source") or not track.get("title"):
                 return
             pos, _dur = self.player.get_progress()
-            self.config["playback"] = {
-                "resume": True,
-                "last": {"track": track, "position": round(float(pos or 0), 1)},
-            }
+            pos = round(float(pos or 0), 1)
+            last = {"track": track, "position": pos}
+            # v1.4.15: вся очередь (до 50 треков — config.json остаётся лёгким)
+            if getattr(self, "queue_restore_enabled", False):
+                q = [dict(t) for t in (self.current_results or []) if isinstance(t, dict)][:50]
+                if len(q) > 1:
+                    try:
+                        idx = int(self.current_track_idx or 0)
+                    except (TypeError, ValueError):
+                        idx = 0
+                    last["queue"] = q
+                    last["idx"] = idx if 0 <= idx < len(q) else 0
+            _pb["resume"] = True
+            _pb["last"] = last
             log_info(f"[RESUME] saved: {track.get('artist', '')} — {track.get('title', '')[:40]} "
-                     f"at {round(float(pos or 0), 1)}s")
+                     f"at {pos}s (queue={len(last.get('queue') or [])})")
         except Exception as e:
             log_error("Resume snapshot", e)
 
@@ -5361,7 +5578,15 @@ class LRed:
         клик по другому треку во время загрузки отрабатывает мгновенно."""
         self._play_seq += 1
         seq = self._play_seq
+        self._pos_resume_hint = None
         if start_at is None:
+            # v1.4.15: уходящий трек запоминает позицию (память позиций);
+            # если у нового трека есть сохранённая позиция — продолжаем с неё
+            self._remember_position_save()
+            _st = self._remember_position_for(idx)
+            if _st:
+                start_at = _st
+                self._pos_resume_hint = (seq, _st)
             # Любой другой запуск — сохранённая позиция возобновления больше
             # не ждёт (пользователь ушёл играть другое)
             self._resume_start_at = None
@@ -5570,8 +5795,13 @@ class LRed:
             self._ui(lambda s=source: self._set_source_badge(s, active=True))
             # v1.4.6: у превью (Deezer/iTunes) в статусе честное предупреждение
             preview_mark = self.t("preview_status", "") if source in ("deezer", "itunes") else ""
+            # v1.4.15: честная подсказка «Продолжаю с 37:12» в статусе
+            _hint = getattr(self, "_pos_resume_hint", None)
+            _hint_txt = ""
+            if _hint and _hint[0] == seq and start_at:
+                _hint_txt = " | " + self.t("pos_resume", self._fmt_time(start_at))
             self._ui_set_status(f"[{src_label}] ▶ {track['artist']} — {track['title'][:30]}..."
-                                f"{preview_mark} | Cache: {get_cache_size_mb()} MB")
+                                f"{preview_mark}{_hint_txt} | Cache: {get_cache_size_mb()} MB")
             self._ui(self._highlight_playing)
             self._ui(lambda: self.root.title(f"▶ {track['artist']} — {track['title'][:40]}"))
             if source in ("deezer", "itunes"):
@@ -5594,6 +5824,9 @@ class LRed:
             self._lfm_prev_track = dict(track)
             self._lfm_track_started = time.time()
             self._lastfm_now_playing(track)
+
+            # v1.4.15: обои из обложки трека (если включено в «Своей теме»)
+            self._wallpaper_auto_apply(track)
 
             # v1.4.6 gapless: пока играет текущий, в фоне готовим следующий
             # (скачиваем в кэш и ставим в mixer.music.queue())
@@ -8823,12 +9056,16 @@ class LRed:
         var_as = tk.BooleanVar(value=self.auto_source)      # v1.4.5 авто-источник
         var_gapless = tk.BooleanVar(value=self.gapless_enabled)   # v1.4.6 gapless
         var_resume = tk.BooleanVar(value=self.resume_enabled)   # v1.3.29: ⏵ возобновление
+        var_qrestore = tk.BooleanVar(value=getattr(self, "queue_restore_enabled", True))   # v1.4.15
+        var_posmem = tk.BooleanVar(value=getattr(self, "remember_positions", True))        # v1.4.15
         for var, label in ((var_loop, self.t("set_loop")),
                            (var_rec, self.t("set_rec")),
                            (var_fb, self.t("set_fb")),
                            (var_as, self.t("set_auto_source")),
                            (var_gapless, self.t("set_gapless")),
-                           (var_resume, self.t("set_resume"))):
+                           (var_resume, self.t("set_resume")),
+                           (var_qrestore, self.t("set_qrestore")),
+                           (var_posmem, self.t("set_posmem"))):
             dlg(tk.Checkbutton(win, text=label, variable=var, bg=COLORS["bg"], fg=COLORS["fg"],
                            selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
                            activeforeground=COLORS["fg"], highlightthickness=0,
@@ -9418,6 +9655,12 @@ class LRed:
             # last (трек+позиция) сохраняется в self.config и переживает ⚙
             self.resume_enabled = bool(var_resume.get())
             self.config.setdefault("playback", {})["resume"] = self.resume_enabled
+            # v1.4.15: очередь и память позиций — применяются сразу
+            self.queue_restore_enabled = bool(var_qrestore.get())
+            self.config.setdefault("playback", {})["restore_queue"] = self.queue_restore_enabled
+            self.remember_positions = bool(var_posmem.get())
+            self.config.setdefault("playback", {})["remember_positions"] = self.remember_positions
+            self.config.setdefault("playback", {})["positions"] = self.positions
             # v1.4.6 gapless: применяется со следующего трека
             self.gapless_enabled = bool(var_gapless.get())
             self.config.setdefault("playback", {})["gapless"] = self.gapless_enabled
@@ -9563,6 +9806,9 @@ class LRed:
         self._play_seq += 1
         # ⏵ возобновление (v1.3.29): запоминаем последний трек и секунду,
         # чтобы следующий запуск мог продолжить с того же места.
+        # v1.4.15: текущий трек тоже запоминает позицию (память позиций),
+        # затем снапшот пишет очередь целиком.
+        self._remember_position_save()
         self._save_resume_snapshot()
         self._cancel_sleep()
         # v1.3.20: аудио-кэш по умолчанию ПЕРЕЖИВАЕТ перезапуск (быстрый повтор

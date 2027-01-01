@@ -120,7 +120,8 @@ for bad in ("по вашим", "по запросу", "С наступающим
             "хуйня", "стенд"):
     assert bad not in BODY, f"в теле осталось: {bad}"
 
-d = api(f"/repos/{REPO}/releases/{rel_id}", method="PATCH", payload={"body": BODY})
+d = api(f"/repos/{REPO}/releases/{rel_id}", method="PATCH",
+        payload={"name": f"LRed v{V}", "body": BODY})
 print("OK:", d["tag_name"], "| body:", len(d["body"]), "chars")
 print("assets:", [(a["name"], f"{a['size'] / 1048576:.1f}MB") for a in d["assets"]])
 back = api(f"/repos/{REPO}/releases/tags/v{V}")

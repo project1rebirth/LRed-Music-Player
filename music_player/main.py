@@ -166,7 +166,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.16"
+VERSION = "1.4.17"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -5193,7 +5193,12 @@ class LRed:
             last = {"track": track, "position": pos}
             # v1.4.15: вся очередь (до 50 треков — config.json остаётся лёгким)
             if getattr(self, "queue_restore_enabled", False):
-                q = [dict(t) for t in (self.current_results or []) if isinstance(t, dict)][:50]
+                # v1.4.17: фильтр -> срез 50 -> копирование. Раньше dict(t)
+                # копировал ВСЕ треки списка (поиск может вернуть 500) ради
+                # записи пятидесяти — лишние аллокации в тике автосейва.
+                _qvalid = [t for t in (self.current_results or [])
+                           if isinstance(t, dict)][:50]
+                q = [dict(t) for t in _qvalid]
                 if len(q) > 1:
                     try:
                         idx = int(self.current_track_idx or 0)
@@ -5225,8 +5230,13 @@ class LRed:
 
         Пишет ТОЛЬКО при изменениях: пауза без прогресса диск не дёргает.
           - смена трека/очереди (_play_seq, длина списка, idx) — сразу;
-          - дальше — каждые ~10 с прослушанной позиции (int(pos // 10));
-          - потеря при обрыве питания ≤ 10 с позиции.
+          - локальный файл — каждые ~30 с прослушанной позиции
+            (int(pos // 30); v1.4.17: было 10 — втрое меньше записей на
+            low-end, замер: 0.68 мс CPU и ~41 KB диска на запись);
+          - стримы/радио — позиционных записей нет вовсе (позиция стрима
+            не восстанавливается, писать её бессмысленно): только смена
+            трека/очереди;
+          - потеря при обрыве питания ≤ 30 с позиции.
         Любое исключение гасится: тик не должен ронять UI-цикл."""
         try:
             track = self.player.current_track or {}
@@ -5239,8 +5249,11 @@ class LRed:
                     pos = 0.0
             except Exception:
                 pos = 0.0
+            # v1.4.17: у стрима бакет статичен — растущая позиция не создаёт
+            # записей; локальный файл пишет раз в 30 с прослушанного
+            pos_bucket = 0 if track.get("source") == "stream" else int(pos // 30)
             sig = (self._play_seq, len(self.current_results or ()),
-                   self.current_track_idx, int(pos // 10))
+                   self.current_track_idx, pos_bucket)
             if sig == self._autosave_sig:
                 return
             self._autosave_sig = sig

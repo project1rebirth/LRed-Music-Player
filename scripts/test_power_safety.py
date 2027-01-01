@@ -328,11 +328,16 @@ mp._autosave_playback_tick()
 check("B5 троттлинг: та же сигнатура — диск не дёргается",
       len(_saves) == _saves_after_b3 and mp._autosave_sig == _sig0)
 
-mp.player._gp = (52.0, 300.0)     # +10 c прослушивания
+_n_b5 = len(_saves)
+mp.player._gp = (52.0, 300.0)     # +10 c: всё ещё 1-й 30-секундный бакет
 mp._autosave_playback_tick()
-check("B6 +10 c: новый бакет -> новая запись с позицией 52",
-      len(_saves) == _saves_after_b3 + 1
-      and _disk_cfg()["playback"]["last"]["position"] == 52.0)
+check("B6a внутри 30-с бакета записи нет (экономия low-end)",
+      len(_saves) == _n_b5)
+mp.player._gp = (72.0, 300.0)     # +30 c от старта: бакет 2
+mp._autosave_playback_tick()
+check("B6b +30 c: новый бакет -> запись с позицией 72",
+      len(_saves) == _n_b5 + 1
+      and _disk_cfg()["playback"]["last"]["position"] == 72.0)
 
 mp._play_seq += 1                 # пользователь кликнул следующий трек
 mp.current_track_idx = 1
@@ -359,7 +364,7 @@ check("B9 POWER OFF: очередь, трек, idx и позиции session н�
       len(_last.get("queue") or []) == 3
       and _last["track"]["title"] == "Track 1"
       and _last["position"] == 5.0
-      and _disk["playback"]["positions"].get("/tmp/t0.mp3") == 52.0)
+      and _disk["playback"]["positions"].get("/tmp/t0.mp3") == 72.0)
 
 # восстановление ИЗ ТОГО, ЧТО ЛЕЖИТ НА ДИСКЕ (следующий запуск после сбоя)
 mp.config = _disk
@@ -423,6 +428,25 @@ except Exception as e:
 mp.player.get_progress = _orig_gp
 mp.player._gp = (120.0, 300.0)
 mp._autosave_playback_tick()
+
+# ---- стрим/радио: позиционных записей нет вовсе (v1.4.17) ----
+_stream = {"source": "stream", "title": "Radio FM", "url": "http://radio/live"}
+mp.player.current_track = _stream
+mp.player._gp = (60.0, 0.0)
+mp._play_seq += 1
+_n = len(_saves)
+mp._autosave_playback_tick()
+_n1 = len(_saves)
+check("B15 стрим: смена трека записывается",
+      _n1 == _n + 1
+      and _disk_cfg()["playback"]["last"]["track"]["title"] == "Radio FM")
+mp.player._gp = (90.0, 0.0)       # +30 c эфира — тот же статичный бакет
+mp._autosave_playback_tick()
+mp.player._gp = (600.0, 0.0)      # +9 минут эфира
+mp._autosave_playback_tick()
+check("B16 стрим: растущая позиция НЕ создаёт записей (радио бесплатно)",
+      len(_saves) == _n1)
+mp.player.current_track = dict(_q[2])
 
 M.save_config = _orig_save
 

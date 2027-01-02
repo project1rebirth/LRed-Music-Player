@@ -386,6 +386,68 @@ if cust_win2:
               (cfg_ui.get("wallpaper") or {}).get("mode") in WP.MODES
               and (cfg_ui.get("wallpaper") or {}).get("path"))
 
+# --- v1.4.18: ПРОСТОЙ РЕЖИМ — три цвета вместо 24 свотчей ---
+mp._open_custom_theme_editor()
+pump(0.4)
+cust_win3 = getattr(mp, "_cust_win", None)
+check("D23 просто: редактор открылся", cust_win3 is not None and cust_win3.winfo_exists())
+
+
+def _walk_all(w):
+    for ch in w.winfo_children():
+        yield ch
+        yield from _walk_all(ch)
+
+
+_all_btns = list(_walk_buttons(cust_win3)) if cust_win3 else []
+_quick = {str(b.cget("text")): b for b in _all_btns
+          if str(b.cget("text")) in (mp.t("cust_q_bg"), mp.t("cust_q_fg"), mp.t("cust_q_accent"))}
+check("D24 просто: три больших свотча (Фон/Текст/Акцент)", len(_quick) == 3, str(list(_quick)))
+_lfs = [w for w in _walk_all(cust_win3) if isinstance(w, tk.LabelFrame)] if cust_win3 else []
+# окно редактора транзиентно над скрытым root и не маппится в стендовой
+# среде — проверяем не ismapped, а состояние pack-менеджера сетки
+_grid_frame = _lfs[0].master if _lfs else None
+check("D25 просто: подробные 24 свотча скрыты по умолчанию (сетка не упакована)",
+      _grid_frame is not None and _grid_frame.winfo_manager() == "",
+      str(_grid_frame.winfo_manager()) if _grid_frame is not None else "нет LabelFrame")
+_advs = [w for w in _walk_all(cust_win3) if isinstance(w, tk.Checkbutton)
+         and str(w.cget("text")) == mp.t("cust_advanced")] if cust_win3 else []
+check("D26 просто: тумблер «Показать все 24 цвета» есть", len(_advs) == 1)
+if _advs:
+    _advs[0].invoke()
+    pump(0.2)
+    check("D27 просто: тумблер раскрыл подробную сетку (сетка упакована)",
+          _grid_frame.winfo_manager() == "pack", _grid_frame.winfo_manager())
+    _advs[0].invoke()
+    pump(0.2)
+    check("D27a просто: повторный клик снова спрятал сетку",
+          _grid_frame.winfo_manager() == "", _grid_frame.winfo_manager())
+_before = dict(mp._cust_edit_pal)
+if mp.t("cust_q_bg") in _quick:
+    _quick[mp.t("cust_q_bg")].invoke()   # стаб askcolor -> #00ff00
+    pump(0.3)
+    _pal = mp._cust_edit_pal
+    check("D28 просто: клик по «Фон» сменил bg", _pal.get("bg") == "#00ff00", _pal.get("bg"))
+    check("D29 просто: производные тона пересчитаны",
+          _pal.get("bg_secondary") != _before.get("bg_secondary")
+          and _pal.get("border") != _before.get("border"))
+    check("D30 просто: текст и акцент не тронуты",
+          _pal.get("accent") == _before.get("accent")
+          and _pal.get("fg") == _before.get("fg"))
+    check("D31 просто: текст на акценте подстроен автоматически",
+          _pal.get("accent_fg") in ("#111111", "#ffffff"))
+    check("D32 просто: полный набор 24 ключей после вывода",
+          set(_pal) == set(REQUIRED_KEYS))
+    check("D33 просто: живой предпросмотр (COLORS.bg = новый фон)",
+          COLORS["bg"] == "#00ff00" and mp.theme_key == CUSTOM_KEY)
+    check("D34 просто: отмена возвращает палитру",
+          (lambda: (_cancel3 := [b for b in _walk_buttons(cust_win3)
+                                 if str(b.cget("text")) == mp.t("set_cancel")],
+                    _cancel3 and _cancel3[0].invoke() and pump(0.3),
+                    COLORS["bg"] != "#00ff00")[-1])())
+else:
+    check("D28 просто: клик по «Фон» (пропущен — нет кнопки)", False)
+
 # ============================================================
 # E. Рестарт на собранной теме + обои
 # ============================================================
@@ -512,7 +574,8 @@ ci = io.open(os.path.join(os.path.dirname(PROJ), ".github", "workflows", "ci.yml
              encoding="utf-8").read()
 check("F1 CI: test_custom_theme.py в offline-батче", "test_custom_theme.py" in ci)
 ru = io.open(os.path.join(PROJ, "main.py"), encoding="utf-8").read()
-for key in ("theme_custom", "cust_open_editor", "cust_wp_dim", "cust_wp_tint", "wp_open_err"):
+for key in ("theme_custom", "cust_open_editor", "cust_wp_dim", "cust_wp_tint", "wp_open_err",
+            "cust_quick", "cust_q_bg", "cust_q_accent", "cust_advanced"):
     check(f"F2 i18n: ключ {key} в RU и EN", f'"{key}"' in ru)
 
 print()

@@ -4,11 +4,12 @@
 Слева тёмная боковая панель с шагами (как в старых добрых инсталляторах),
 справа содержимое шага, снизу кнопки «Назад / Далее / Готово».
 
-Шаги:
-  1. Тема      — галерея 3×3 карточек с ЖИВЫМ предпросмотром (палитра
-                 применяется мгновенно ко всему окну мастера);
-  2. Язык      — две большие карточки Русский/English, тексты мастера
+Шаги (v1.4.18: язык перенесён ПЕРВЫМ — им пользователь читает
+остальные шаги; тема вторым):
+  1. Язык      — две большие карточки Русский/English, тексты мастера
                  переключаются на лету;
+  2. Тема      — галерея 3×3 карточек с ЖИВЫМ предпросмотром (палитра
+                 применяется мгновенно ко всему окну мастера);
   3. Дополнительно — эмодзи-иконки, лимит кэша, хранить ли аудио-кэш
                  между запусками; примечание про источники.
 
@@ -35,10 +36,13 @@ from icons import load_font, ui_family, ui_font
 # раньше она жёстко держала версию на момент релиза мастера и протухала.
 WIZ_VERSION = "1.3.29"
 
-# Шаги мастера: (ключ, RU, EN) — боковая панель
+# Шаги мастера: (ключ, RU, EN) — боковая панель.
+# v1.4.18: ЯЗЫК идёт первым — пользователь выбирает, на каком языке читать
+# дальнейшие шаги; тема вторым (раньше тема была первой, и названия тем
+# приходилось искать в чужом языке, если дефолт не угадал).
 STEPS = (
-    ("theme", "Тема оформления", "Appearance"),
     ("lang", "Язык интерфейса", "Language"),
+    ("theme", "Тема оформления", "Appearance"),
     ("extra", "Дополнительно", "Extras"),
 )
 
@@ -105,6 +109,12 @@ EDITOR_STRINGS = {
         "cust_title": "Своя тема и фон",
         "cust_base": "База:",
         "cust_take_base": "Взять за основу",
+        "cust_quick": "Быстро: три цвета",
+        "cust_quick_hint": "Выберите фон, текст и акцент — остальные тона подстроятся сами",
+        "cust_q_bg": "Фон",
+        "cust_q_fg": "Текст",
+        "cust_q_accent": "Акцент",
+        "cust_advanced": "Показать все 24 цвета",
         "cust_group_bg": "Фоны",
         "cust_group_text": "Текст",
         "cust_group_accent": "Акцент",
@@ -131,6 +141,12 @@ EDITOR_STRINGS = {
         "cust_title": "Custom theme & wallpaper",
         "cust_base": "Base:",
         "cust_take_base": "Use as base",
+        "cust_quick": "Quick: three colors",
+        "cust_quick_hint": "Pick background, text and accent — the rest is derived automatically",
+        "cust_q_bg": "Background",
+        "cust_q_fg": "Text",
+        "cust_q_accent": "Accent",
+        "cust_advanced": "Show all 24 colors",
         "cust_group_bg": "Backgrounds",
         "cust_group_text": "Text",
         "cust_group_accent": "Accent",
@@ -305,7 +321,7 @@ class SetupWizard:
         self.side_sub.pack(anchor="w", pady=(0, 10))
         self._dereg(tk.Frame(side, bg=COLORS["border"], height=1), bg="border").pack(fill="x", pady=(0, 12))
 
-        # Список шагов: ① Тема ② Язык ③ Дополнительно
+        # Список шагов: ① Язык ② Тема ③ Дополнительно
         self.step_rows = []
         for i, (_key, ru, en) in enumerate(STEPS):
             row = self._dereg(tk.Frame(side, bg=COLORS["bg_secondary"]), bg="bg_secondary")
@@ -357,7 +373,8 @@ class SetupWizard:
         self.content.grid_rowconfigure(0, weight=1)
         self.content.grid_columnconfigure(0, weight=1)
 
-        self.frames = [self._build_step_theme(), self._build_step_lang(), self._build_step_extra()]
+        # v1.4.18: язык — первый шаг, тема — второй (порядок в STEPS)
+        self.frames = [self._build_step_lang(), self._build_step_theme(), self._build_step_extra()]
         for f in self.frames:
             f.grid(row=0, column=0, sticky="nsew")
 
@@ -378,7 +395,7 @@ class SetupWizard:
         btn.bind("<Leave>", lambda _e: btn.configure(bg=COLORS[base_role]))
 
     # ------------------------------------------------------------
-    # Шаг 1: тема — карточки в прокручиваемом холсте с живым предпросмотром
+    # Шаг 2: тема — карточки в прокручиваемом холсте с живым предпросмотром
     # ------------------------------------------------------------
     def _build_step_theme(self):
         f = self._dereg(tk.Frame(self.content), bg="bg")
@@ -570,7 +587,7 @@ class SetupWizard:
         return handler
 
     # ------------------------------------------------------------
-    # Шаг 2: язык — две карточки
+    # Шаг 1: язык — две карточки
     # ------------------------------------------------------------
     def _build_step_lang(self):
         f = self._dereg(tk.Frame(self.content), bg="bg")
@@ -804,12 +821,12 @@ class SetupWizard:
         self.btn_back.configure(text=self.L("back"))
         self.btn_next.configure(text=self.L("finish") if self.step == len(self.frames) - 1
                                 else self.L("next"))
-        # Шаг 1
+        # Шаг 2 (тема)
         self._t1_head.configure(text=self.L("t1_head"))
         self._t1_hint.configure(text=self.L("t1_hint"))
         if hasattr(self, "_btn_cust"):
             self._btn_cust.configure(text=self.L("t1_cust_btn"))
-        # Шаг 2
+        # Шаг 1 (язык)
         self._t2_head.configure(text=self.L("t2_head"))
         self._t2_hint.configure(text=self.L("t2_hint"))
         # Шаг 3

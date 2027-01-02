@@ -44,6 +44,28 @@ SUPPORTED_SOURCES = ("youtube", "soundcloud", "audius", "hearthis", "deezer", "i
 FALLBACK_CHAIN = ("audius", "hearthis", "ccmixter", "youtube", "itunes")
 
 
+def dedup_by_title(tracks):
+    """Убирает дубли одной песни (v1.4.18).
+
+    Основной канал, «- Topic» и VEVO заливают один и тот же трек под одним
+    названием — профиль артиста превращался в список повторов, «толком не
+    послушать». Ключ — нормализованные название И артист (в фолбэке по имени
+    одинаковые названия у разных исполнителей не схлопываются); версии в
+    скобках (Live/Remix/Remastered) остаются разными песнями. Порядок
+    сохраняется, берётся первое вхождение (каналы идут по релевантности)."""
+    seen, out = set(), []
+    for t in tracks:
+        if not isinstance(t, dict):
+            continue
+        k = (" ".join(str(t.get("title") or "").lower().split()),
+             " ".join(str(t.get("artist") or "").lower().split()))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(t)
+    return out
+
+
 class ArtistProfiles:
     """Диспетчер профилей артистов. API-объекты инъецируются для тестов."""
 
@@ -113,14 +135,14 @@ class ArtistProfiles:
                 tracks = [t for t in (raw or [])
                           if isinstance(t, dict) and t.get("id") and t.get("title")]
                 if tracks:
-                    return tracks, None
+                    return dedup_by_title(tracks), None
 
         # Источник семени мёртв/пуст/без id — ищем артиста по имени (v1.3.25)
         fb = self._fallback_by_name(artist, limit=limit)
         if fb:
             for t in fb:
                 t["profile_fallback"] = True
-            return fb, None
+            return dedup_by_title(fb), None
 
         if not artist_id:
             return [], REASON_NO_ID

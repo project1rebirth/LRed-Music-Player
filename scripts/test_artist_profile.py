@@ -27,7 +27,8 @@ os.chdir(PROJ)
 os.environ["SDL_AUDIODRIVER"] = "dummy"
 
 from artist_profile import (ArtistProfiles, SUPPORTED_SOURCES, FALLBACK_CHAIN,
-                            REASON_UNSUPPORTED, REASON_NO_ID, REASON_ERROR)
+                            REASON_UNSUPPORTED, REASON_NO_ID, REASON_ERROR,
+                            dedup_by_title)
 import soundcloud_api as SC
 import audius_api as AU
 import hearthis_api as HT
@@ -230,10 +231,10 @@ ap_yt = ArtistProfiles(yt_api=FakeYTAgg(
     matched=[{"id": "UCrad", "name": "Radiohead", "score": 3},
              {"id": "UCtopic", "name": "Radiohead - Topic", "score": 3}],
     per_channel={
-        "UCrad": [dict(T1, id="v1", artist="YouTube"),
-                  dict(T1, id="v2", artist="YouTube")],
-        "UCtopic": [dict(T1, id="v2", artist=""),
-                    dict(T1, id="v3", artist="Someone Else")],
+        "UCrad": [dict(T1, id="v1", artist="YouTube", title="Song v1"),
+                  dict(T1, id="v2", artist="YouTube", title="Song v2")],
+        "UCtopic": [dict(T1, id="v2", artist="", title="Song v2"),
+                    dict(T1, id="v3", artist="Someone Else", title="Song v3")],
     }))
 tracks, reason = ap_yt.get_tracks(
     {"source": "youtube", "artist_id": "UClyrics", "artist": "Radiohead"}, limit=50)
@@ -253,8 +254,8 @@ check("A/агр: reason None", reason is None, str(reason))
 ap_yt2 = ArtistProfiles(yt_api=FakeYTAgg(
     matched=[{"id": "UCrad", "name": "Radiohead", "score": 3},
              {"id": "UCtopic", "name": "Radiohead - Topic", "score": 3}],
-    per_channel={"UCrad": [dict(T1, id=f"v{i}") for i in range(16)],
-                 "UCtopic": [dict(T1, id="zz1")]}))
+    per_channel={"UCrad": [dict(T1, id=f"v{i}", title=f"Song {i}") for i in range(16)],
+                 "UCtopic": [dict(T1, id="zz1", title="Song zz")]}))
 tracks, _ = ap_yt2.get_tracks(
     {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=50)
 check("A/агр: богатый первый канал — второй не запрошен",
@@ -262,8 +263,8 @@ check("A/агр: богатый первый канал — второй не з
 ap_yt3 = ArtistProfiles(yt_api=FakeYTAgg(
     matched=[{"id": "UCrad", "name": "Radiohead", "score": 3},
              {"id": "UCtopic", "name": "Radiohead - Topic", "score": 3}],
-    per_channel={"UCrad": [dict(T1, id="v1")],
-                 "UCtopic": [dict(T1, id="v9")]}))
+    per_channel={"UCrad": [dict(T1, id="v1", title="Song v1")],
+                 "UCtopic": [dict(T1, id="v9", title="Song v9")]}))
 tracks, _ = ap_yt3.get_tracks(
     {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=50)
 check("A/агр: скупой первый канал — досбор второго",
@@ -275,10 +276,35 @@ check("A/агр: после досбора оба трека", [t["id"] for t in
 # лимит соблюдается при обильной выдаче
 ap_yt4 = ArtistProfiles(yt_api=FakeYTAgg(
     matched=[{"id": "UCrad", "name": "Radiohead", "score": 3}],
-    per_channel={"UCrad": [dict(T1, id=f"v{i}") for i in range(30)]}))
+    per_channel={"UCrad": [dict(T1, id=f"v{i}", title=f"Song {i}") for i in range(30)]}))
 tracks, _ = ap_yt4.get_tracks(
     {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=7)
 check("A/агр: лимит обрезает выдачу", len(tracks) == 7, str(len(tracks)))
+
+# v1.4.18: дедуб дублей — та же песня с основного/Topic/VEVO-каналов
+# больше не превращает профиль в список повторов
+_dupes = [dict(T1, id="v1", title="Creep", artist="Radiohead"),
+          dict(T2, id="v2", title="creep  ", artist="radiohead"),
+          dict(T1, id="v3", title="Creep (Live)", artist="Radiohead"),
+          dict(T1, id="v4", title="Creep", artist="Someone Else")]
+_d = dedup_by_title(_dupes)
+check("A/дедуб: дубль Topic-канала схлопнут (регистр/пробелы)",
+      [t["id"] for t in _d] == ["v1", "v3", "v4"], str([t["id"] for t in _d]))
+check("A/дедуб: Live-версия осталась отдельной песней",
+      any(t["id"] == "v3" for t in _d))
+check("A/дедуб: одно название у другого артиста НЕ схлопывается",
+      any(t["id"] == "v4" for t in _d))
+check("A/дедуб: мусор в списке не роняет", dedup_by_title([None, 1, "x"]) == [])
+# сквозной путь: профиль YouTube с дублями отдаёт дедуп
+ap_dd = ArtistProfiles(yt_api=FakeYTAgg(
+    matched=[{"id": "UCrad", "name": "Radiohead", "score": 3}],
+    per_channel={"UCrad": [dict(T1, id="v1", title="Creep"),
+                           dict(T1, id="v2", title="Creep"),
+                           dict(T1, id="v3", title="Karma Police")]}))
+tracks, _ = ap_dd.get_tracks(
+    {"source": "youtube", "artist_id": "UCx", "artist": "Radiohead"}, limit=50)
+check("A/дедуб: get_tracks отдаёт без повторов",
+      [t["id"] for t in tracks] == ["v1", "v3"], str([t["id"] for t in tracks]))
 
 # имя не нашлось -> старое поведение: канал трека, artist НЕ переписывается
 ap_yt5 = ArtistProfiles(yt_api=FakeYTAgg(matched=[],

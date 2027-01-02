@@ -140,7 +140,7 @@ from icons import (load_font, build_icons, ui_family, ui_font, set_user_font,
 from themes import (THEMES, THEME_ORDER, apply_theme, is_valid_theme, next_theme,
                     BRAND_COLORS, COLORS, CUSTOM_KEY, CUSTOM_PALETTE,
                     set_custom_palette, clear_custom_palette, validate_theme,
-                    CUSTOM_PLACEHOLDER)
+                    CUSTOM_PLACEHOLDER, derive_simple_palette)
 import wallpaper as WP
 
 # Группы редактируемых цветов «Своей темы» (⚙ → «Настроить свою тему и фон...»):
@@ -166,7 +166,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.17"
+VERSION = "1.4.18"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -408,6 +408,10 @@ I18N = {
         "artist_error": "Ошибка загрузки профиля артиста",
         "artist_fallback": "Источник трека недоступен — треки собраны по имени артиста с других источников",
         "artist_hint": "Подсказка: двойной клик по колонке «Артист» открывает профиль",
+        # v1.4.18: панель управления окна профиля
+        "artist_play_all": "▶ Играть всё",
+        "artist_shuffle": "🔀 В перемешку",
+        "artist_filter": "Фильтр:",
         "set_ytdlp_ver": "Версия yt-dlp: {}",
         "set_ytdlp_update": "Обновить yt-dlp (pip)",
         "set_ytdlp_runtime": "Скачать свежий yt-dlp (runtime)",
@@ -521,6 +525,13 @@ I18N = {
         "cust_title": "Своя тема и фон",
         "cust_base": "База:",
         "cust_take_base": "Взять за основу",
+        # v1.4.18: простой режим — три цвета вместо 24 свотчей
+        "cust_quick": "Быстро: три цвета",
+        "cust_quick_hint": "Выберите фон, текст и акцент — остальные тона подстроятся сами",
+        "cust_q_bg": "Фон",
+        "cust_q_fg": "Текст",
+        "cust_q_accent": "Акцент",
+        "cust_advanced": "Показать все 24 цвета",
         "cust_group_bg": "Фоны",
         "cust_group_text": "Текст",
         "cust_group_accent": "Акцент",
@@ -795,6 +806,10 @@ I18N = {
         "artist_error": "Error loading artist profile",
         "artist_fallback": "Track source unreachable — tracks matched by artist name from other sources",
         "artist_hint": "Tip: double-click the Artist column to open the profile",
+        # v1.4.18: artist window control panel
+        "artist_play_all": "▶ Play all",
+        "artist_shuffle": "🔀 Shuffle",
+        "artist_filter": "Filter:",
         "set_ytdlp_ver": "yt-dlp version: {}",
         "set_ytdlp_update": "Update yt-dlp (pip)",
         "set_ytdlp_runtime": "Download fresh yt-dlp (runtime)",
@@ -908,6 +923,13 @@ I18N = {
         "cust_title": "Custom theme & wallpaper",
         "cust_base": "Base:",
         "cust_take_base": "Use as base",
+        # v1.4.18: quick mode — three colors instead of 24 swatches
+        "cust_quick": "Quick: three colors",
+        "cust_quick_hint": "Pick background, text and accent — the rest is derived automatically",
+        "cust_q_bg": "Background",
+        "cust_q_fg": "Text",
+        "cust_q_accent": "Accent",
+        "cust_advanced": "Show all 24 colors",
         "cust_group_bg": "Backgrounds",
         "cust_group_text": "Text",
         "cust_group_accent": "Accent",
@@ -2216,6 +2238,7 @@ class LRed:
             k = _base_from_lbl(base_var.get())
             pal.update(dict(THEMES[k]))
             _refresh_swatches()
+            _refresh_quick()
             _refresh_warn()
             _preview()
 
@@ -2225,9 +2248,76 @@ class LRed:
                       font=ui_font(9), padx=10, pady=3),
             bg="btn_bg", fg="fg").pack(side=tk.LEFT)
 
-        # ===== свотчи по группам =====
-        grid = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
-        grid.pack(fill="x", padx=16, pady=(6, 0))
+        # ===== v1.4.18: БЫСТРО — три цвета =====
+        # Простой режим: фон / текст / акцент, остальную палитру выводит
+        # derive_simple_palette (themes.py). Подробные 24 свотча — под
+        # тумблером «Показать все 24 цвета» (по умолчанию скрыты: окно
+        # компактнее, а «своя тема» занимает три клика, а не двадцать четыре).
+        quick_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        quick_row.pack(fill="x", padx=16, pady=(10, 0))
+        dlg(tk.Label(quick_row, text=_host.t("cust_quick"), bg=COLORS["bg"],
+                     fg=COLORS["fg_secondary"], font=ui_font(9, "bold")),
+            bg="bg", fg="fg_secondary").pack(anchor="w")
+        dlg(tk.Label(quick_row, text=_host.t("cust_quick_hint"), bg=COLORS["bg"],
+                     fg=COLORS["fg_secondary"], font=ui_font(8), anchor="w"),
+            bg="bg", fg="fg_secondary").pack(anchor="w")
+        qbtns = dlg(tk.Frame(quick_row, bg=COLORS["bg"]), bg="bg")
+        qbtns.pack(anchor="w", pady=(3, 0))
+        quick_swatches = {}
+        _QKEYS = (("bg", "cust_q_bg"), ("fg", "cust_q_fg"), ("accent", "cust_q_accent"))
+
+        def _quick_pick(qkey):
+            def handler():
+                from tkinter import colorchooser
+                res = colorchooser.askcolor(
+                    color=pal[qkey], parent=win,
+                    title=f"{_host.t('cust_quick')}: {_host.t('cust_q_' + qkey)}")
+                if not res or not res[1]:
+                    return
+                trio = {"bg": pal["bg"], "fg": pal["fg"], "accent": pal["accent"]}
+                trio[qkey] = str(res[1]).lower()
+                pal.update(derive_simple_palette(trio["bg"], trio["fg"], trio["accent"]))
+                _refresh_swatches()
+                _refresh_quick()
+                _refresh_warn()
+                _preview()
+            return handler
+
+        for _qkey, _lbl in _QKEYS:
+            _qb = tk.Button(qbtns, text=_host.t(_lbl), bg=pal[_qkey],
+                            fg=_swatch_fg(pal[_qkey]), relief=tk.FLAT, cursor="hand2",
+                            font=ui_font(9, "bold"), width=10, padx=4, pady=6,
+                            command=_quick_pick(_qkey))
+            _qb.pack(side=tk.LEFT, padx=(0, 8))
+            quick_swatches[_qkey] = _qb
+
+        def _refresh_quick():
+            for _qkey, _qb in quick_swatches.items():
+                _qb.configure(bg=pal[_qkey], fg=_swatch_fg(pal[_qkey]))
+
+        # тумблер подробных свотчей (по умолчанию скрыты)
+        adv_var = tk.BooleanVar(value=False)
+
+        def _toggle_adv():
+            if adv_var.get():
+                grid.pack(fill="x", pady=(6, 0))
+            else:
+                grid.pack_forget()
+
+        dlg(tk.Checkbutton(win, text=_host.t("cust_advanced"), variable=adv_var,
+                           command=_toggle_adv, bg=COLORS["bg"], fg=COLORS["fg_secondary"],
+                           selectcolor=COLORS["bg_tertiary"], activebackground=COLORS["bg"],
+                           activeforeground=COLORS["fg"], highlightthickness=0,
+                           font=ui_font(8), anchor="w"),
+            bg="bg", fg="fg_secondary", selectcolor="bg_tertiary",
+            activebackground="bg", activeforeground="fg").pack(fill="x", padx=16, pady=(8, 0))
+        adv_holder = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        adv_holder.pack(fill="x", padx=16)
+
+        # ===== свотчи по группам (подробный режим) =====
+        # v1.4.18: сетка живёт в adv_holder и НЕ упакована — подробные
+        # свотчи скрыты до включения тумблера «Показать все 24 цвета»
+        grid = dlg(tk.Frame(adv_holder, bg=COLORS["bg"]), bg="bg")
         swatches = {}
 
         def _pick(key):
@@ -2239,6 +2329,7 @@ class LRed:
                     return
                 pal[key] = str(res[1]).lower()
                 _refresh_swatches()
+                _refresh_quick()
                 _refresh_warn()
                 _preview()
             return handler
@@ -2924,6 +3015,15 @@ class LRed:
                                        anchor=tk.W, wraplength=640, justify=tk.LEFT),
                                        bg="bg_secondary", fg="fg_secondary")
         self.meta_bio_label.pack(fill=tk.X)
+
+        # v1.4.18: карточка трека — точка входа в музыку. Клик по артисту
+        # открывает профиль, по альбому/жанру запускает поиск: раньше поля
+        # были мёртвыми надписями («альбом толком не послушать»).
+        self._meta_album_name = ""
+        self._meta_genre_first = ""
+        self._meta_link(self.artist_label, "artist", "fg_secondary")
+        self._meta_link(self.meta_album_label, "album", "fg_secondary")
+        self._meta_link(self.meta_genre_label, "genre", "accent_dz")
 
         # ===== PLAYER =====
         # Обложка и название теперь живут в карточке метаданных выше —
@@ -5671,6 +5771,8 @@ class LRed:
         self._ui(lambda: self.meta_album_label.configure(text=""))
         self._ui(lambda: self.meta_bio_label.configure(text=""))
         self._last_meta = {}
+        self._meta_album_name = ""
+        self._meta_genre_first = ""
         self._ui(lambda s=source: self._set_source_badge(s, active=False))
         self._ui(lambda: self._set_play_icon(False))
         self._ui(lambda: self.progress_bar.set_value(0))
@@ -6644,9 +6746,65 @@ class LRed:
         if not meta.get("tags") and track.get("genre"):
             meta["tags"] = [track["genre"]]
 
+    # ============================================================
+    # v1.4.18: кликабельные поля карточки трека
+    # ============================================================
+    def _meta_link(self, lbl, kind, base_role):
+        """Поле карточки становится ссылкой. kind: 'artist' — профиль
+        артиста текущего трека; 'album'/'genre' — поиск по тексту поля.
+        Наведение красит в акцент, уход возвращает базовый цвет роли."""
+        def _paint(role):
+            try:
+                lbl.configure(fg=COLORS[role])
+            except tk.TclError:
+                pass
+
+        def _click(_e):
+            try:
+                if kind == "artist":
+                    tr = getattr(self.player, "current_track", None)
+                    if isinstance(tr, dict):
+                        self._open_artist_profile(tr)
+                elif kind == "album":
+                    self._search_text(getattr(self, "_meta_album_name", ""))
+                else:
+                    self._search_text(getattr(self, "_meta_genre_first", ""))
+            except Exception as e:
+                log_error("Meta link click", e)
+            return "break"
+
+        lbl.configure(cursor="hand2")
+        lbl.bind("<Enter>", lambda _e: _paint("accent"))
+        lbl.bind("<Leave>", lambda _e: _paint(base_role))
+        lbl.bind("<Button-1>", _click)
+
+    def _search_text(self, query):
+        """Поиск по произвольному тексту (клик по альбому/жанру карточки):
+        запрос — в поле поиска, открыта вкладка «Поиск», поиск запущен.
+        Работает в любом виде интерфейса (default — notebook, остальные —
+        сайдбар-навигация _nav_to)."""
+        q = str(query or "").strip()
+        if not q:
+            return
+        self.search_var.set(q)
+        try:
+            if self.layout_key == "default":
+                self.notebook.select(self._tabs["search"])
+            else:
+                self._nav_to("search")
+        except Exception as e:
+            log_error("Meta link: открытие вкладки поиска", e)
+        self.do_search()
+
     def _apply_metadata(self, meta, with_cover=True):
         try:
             self._last_meta = meta or {}
+            # v1.4.18: имена для кликов по карточке (поиск альбома/жанра)
+            self._meta_album_name = str(meta.get("album") or "").strip()
+            _tags = meta.get("tags") or []
+            self._meta_genre_first = str(_tags[0]).strip() if _tags else ""
+            self.meta_album_label.configure(cursor="hand2" if self._meta_album_name else "")
+            self.meta_genre_label.configure(cursor="hand2" if self._meta_genre_first else "")
             if meta.get("tags"):
                 self.meta_genre_label.configure(text=self.t("genre", ", ".join(meta["tags"])))
             else:
@@ -6983,6 +7141,51 @@ class LRed:
                         bg="bg", fg="accent")
         count_lbl.pack(fill=tk.X, padx=14)
 
+        # v1.4.18: панель управления профиля — «Играть всё», «В перемешку»
+        # и фильтр по названию. Профиль раньше был «толком не послушать»:
+        # единственный путь — двойной клик по строке; теперь весь список
+        # запускается одной кнопкой, а искать по 50 трекам можно фильтром.
+        ctrl_row = dlg(tk.Frame(win, bg=COLORS["bg"]), bg="bg")
+        ctrl_row.pack(fill="x", padx=14, pady=(4, 0))
+
+        def _play_profile(shuffle=False):
+            st = getattr(self, "_artist_win", None)
+            if not st or not st.get("tracks"):
+                return
+            tracks = list(st["tracks"])
+            if shuffle:
+                random.shuffle(tracks)
+            self.current_results = tracks
+            self.playlist_context = "search"
+            self._failed_keys.clear()
+            self.play_track(0)
+            self._highlight_playing()
+
+        dlg(tk.Button(ctrl_row, text=self.t("artist_play_all"), cursor="hand2",
+                      relief=tk.FLAT, bg=COLORS["accent"], fg=COLORS["accent_fg"],
+                      activebackground=COLORS["accent_hover"],
+                      font=ui_font(9, "bold"), padx=10, pady=3,
+                      command=lambda: _play_profile(False)),
+            bg="accent", fg="accent_fg").pack(side=tk.LEFT, padx=(0, 6))
+        dlg(tk.Button(ctrl_row, text=self.t("artist_shuffle"), cursor="hand2",
+                      relief=tk.FLAT, bg=COLORS["btn_bg"], fg=COLORS["fg"],
+                      activebackground=COLORS["btn_hover"],
+                      font=ui_font(9), padx=10, pady=3,
+                      command=lambda: _play_profile(True)),
+            bg="btn_bg", fg="fg").pack(side=tk.LEFT)
+
+        filter_var = tk.StringVar()
+        dlg(tk.Label(ctrl_row, text=self.t("artist_filter"), bg=COLORS["bg"],
+                     fg=COLORS["fg_secondary"], font=ui_font(9)),
+            bg="bg", fg="fg_secondary").pack(side=tk.RIGHT, padx=(6, 4))
+        filter_entry = dlg(tk.Entry(ctrl_row, textvariable=filter_var, width=24,
+                                    relief=tk.FLAT, bg=COLORS["bg_tertiary"],
+                                    fg=COLORS["fg"], insertbackground=COLORS["fg"],
+                                    font=ui_font(9)),
+                           bg="bg_tertiary", fg="fg", insertbackground="fg")
+        filter_entry.pack(side=tk.RIGHT)
+        filter_var.trace_add("write", lambda *_a: _refill())
+
         # Список треков
         list_frame = dlg(tk.Frame(win, bg=COLORS["bg_secondary"]), bg="bg_secondary")
         list_frame.pack(fill=tk.BOTH, expand=True, padx=14, pady=(6, 0))
@@ -7030,13 +7233,36 @@ class LRed:
         a_tree.bind("<Button-3>", _show_menu)
 
         def _fill(tracks):
-            """Заполнить список (главный поток)."""
-            a_tree.delete(*a_tree.get_children())
+            """Заполнить список (главный поток) с учётом фильтра по названию.
+            Тег строки — ИСХОДНЫЙ индекс в st["tracks"] (фильтр прячет строки,
+            но не перенумеровывает треки — воспроизведение адресуется по нему)."""
+            try:
+                a_tree.delete(*a_tree.get_children())
+            except tk.TclError:
+                return
+            q = (filter_var.get() or "").strip().lower()
+            shown = 0
             for i, t in enumerate(tracks):
+                title = str(t.get("title", "Unknown"))
+                if q and q not in title.lower():
+                    continue
                 a_tree.insert("", tk.END, values=(
-                    i + 1, t.get("title", "Unknown"), t.get("duration_str", "0:00")),
-                    tags=(str(i), "even" if i % 2 == 0 else "odd"))
-            count_lbl.configure(text=self.t("artist_tracks_count", len(tracks)))
+                    i + 1, title, t.get("duration_str", "0:00")),
+                    tags=(str(i), "even" if shown % 2 == 0 else "odd"))
+                shown += 1
+            base = len(tracks)
+            txt = self.t("artist_tracks_count", base)
+            if q and shown != base:
+                txt += f" ({shown})"
+            try:
+                count_lbl.configure(text=txt)
+            except tk.TclError:
+                pass
+
+        def _refill():
+            st = getattr(self, "_artist_win", None)
+            if st and st.get("window") is win:
+                _fill(st.get("tracks") or [])
 
         # --- Фоновая загрузка (UI не блокируем, как в ленте) ---
         self._artist_win["seq"] += 1
@@ -7234,6 +7460,8 @@ class LRed:
         self.meta_genre_label.configure(text="")
         self.meta_album_label.configure(text="")
         self.meta_bio_label.configure(text="")
+        self._meta_album_name = ""
+        self._meta_genre_first = ""
         self._set_source_badge("", active=False)
         self._last_meta = {}
         self.status_label.configure(

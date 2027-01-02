@@ -285,6 +285,85 @@ CUSTOM_PLACEHOLDER = {
     "progress_bg": "#2a2f3a", "progress_fill": "#7b61ff", "zebra": "#242936",
 }
 
+# ---------- «Своя тема» за три цвета (v1.4.18) ----------
+# Жалоба пользователя: «хули так трудно делать свою тему?» — 24 ручных
+# свотча это работа дизайнера, а не настройка плеера. Простой режим берёт
+# ТРИ решения (фон, текст, акцент) и выводит остальные 21 тон сам: панели
+# и границы — смешением фона с текстом, наведение — осветлением акцента,
+# текст на акценте — чёрный или белый, что контрастнее. Сервисные бейджи
+# берутся из ближайшей по светлоте встроенной темы: на светлом фоне нужны
+# затемнённые фирменные цвета (лаймовый Deezer на белом нечитаем).
+def mix_hex(c1, c2, k):
+    """Смешение hex-цветов: k=0 -> c1, k=1 -> c2 (k вне [0,1] клампится)."""
+    def _rgb(h):
+        h = str(h).lstrip("#")
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    a, b = _rgb(c1), _rgb(c2)
+    k = max(0.0, min(1.0, float(k)))
+    return "#%02x%02x%02x" % tuple(
+        max(0, min(255, round(a[i] + (b[i] - a[i]) * k))) for i in range(3))
+
+
+def _auto_text_on(hex_color):
+    """Чёрный или белый — что контрастнее на данном цвете (текст на акценте)."""
+    return "#111111" if contrast_ratio("#111111", hex_color) >= \
+        contrast_ratio("#ffffff", hex_color) else "#ffffff"
+
+
+def _derived_fg_secondary(fg, bg):
+    """Приглушённый текст: максимально мягкий тон, который ещё держит
+    контраст >= 4.5 на САМОЙ СВЕТЛОЙ из производных поверхностей
+    (btn_hover/progress_bg = mix(bg, fg, 0.12) — на ней порог строже,
+    чем на чистом фоне). Иначе — чистый fg."""
+    worst_surface = mix_hex(bg, fg, 0.12)
+    for k in (0.45, 0.38, 0.30, 0.22, 0.15, 0.08):
+        c = mix_hex(fg, bg, k)
+        if contrast_ratio(c, worst_surface) >= 4.6:
+            return c
+    return fg
+
+
+def derive_simple_palette(bg, fg, accent):
+    """Три цвета -> полная палитра 24 ключей (простой режим редактора).
+
+    Гарантирует hex всех REQUIRED_KEYS (невалидный аргумент заменяется
+    значением Тёмной темы), но НЕ гарантирует пороги контраста для самой
+    тройки (фон/текст выбирает пользователь) — предупреждение редактора
+    остаётся честным. Возвращает новый dict, аргументы не мутирует."""
+    dark = THEMES["dark"]
+    src = {"bg": bg, "fg": fg, "accent": accent}
+    fixed = {}
+    for k, v in src.items():
+        fixed[k] = str(v).lower() if isinstance(v, str) and _HEX.match(v) else dark[k]
+    bg, fg, accent = fixed["bg"], fixed["fg"], fixed["accent"]
+    # бейджи сервисов — из встроенной темы той же светлоты
+    brand = THEMES["light"] if _lum(bg) > 0.5 else THEMES["dark"]
+    return {
+        "bg": bg,
+        "bg_secondary": mix_hex(bg, fg, 0.05),
+        "bg_tertiary": mix_hex(bg, fg, 0.11),
+        "fg": fg,
+        "fg_secondary": _derived_fg_secondary(fg, bg),
+        "accent": accent,
+        "accent_fg": _auto_text_on(accent),
+        "accent_hover": mix_hex(accent, "#ffffff" if _lum(accent) < 0.7 else "#000000", 0.18),
+        "accent_bc": brand["accent_bc"], "accent_yt": brand["accent_yt"],
+        "accent_dz": brand["accent_dz"], "accent_it": brand["accent_it"],
+        "accent_au": brand["accent_au"], "accent_hh": brand["accent_hh"],
+        "accent_cc": brand["accent_cc"],
+        "border": mix_hex(bg, fg, 0.22),
+        "hover": mix_hex(bg, fg, 0.10),
+        "selection": mix_hex(bg, accent, 0.35),
+        "selection_fg": fg,
+        "btn_bg": mix_hex(bg, fg, 0.06),
+        "btn_hover": mix_hex(bg, fg, 0.12),
+        "btn_active": mix_hex(bg, fg, 0.19),
+        "progress_bg": mix_hex(bg, fg, 0.12),
+        "progress_fill": accent,
+        "zebra": mix_hex(bg, fg, 0.025),
+    }
+
+
 # ЕДИНСТВЕННЫЙ источник COLORS для всего плеера (важно!).
 # Словарь один на процесс: main.py импортирует ЕГО ЖЕ объект, поэтому apply_theme()
 # виден везде мгновенно. В v1.3.14 COLORS лежал в main.py, а apply_theme делал

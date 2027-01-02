@@ -111,6 +111,13 @@ check("кнопка Назад disabled на шаге 1", str(w.btn_back.cget("s
       str(w.btn_back.cget("state")))
 check("RU-тексты по умолчанию", w.btn_next.cget("text") == "Далее →",
       w.btn_next.cget("text"))
+# v1.4.18: язык — ПЕРВЫЙ шаг, тема — второй (порядок поменян по просьбе)
+check("v1.4.18: сайдбар начинается с языка", w.step_rows[0][1].cget("text") == "Язык интерфейса",
+      w.step_rows[0][1].cget("text"))
+check("v1.4.18: второй шаг сайдбара — тема", w.step_rows[1][1].cget("text") == "Тема оформления",
+      w.step_rows[1][1].cget("text"))
+check("v1.4.18: frames[0] — язык, frames[1] — тема",
+      w._t2_head.master is w.frames[0] and w._t1_head.master is w.frames[1])
 
 # --- v1.4.12: мастер красится СРАЗУ при построении (баг v1.3.20–1.4.11:
 # _dereg только регистрировал цвета — окно до первого клика оставалось в
@@ -160,16 +167,18 @@ check("v1.4.12: обводка cyber = её акцент",
       w._theme_cards["cyber"].cget("highlightbackground") == THEMES["cyber"]["accent"],
       w._theme_cards["cyber"].cget("highlightbackground"))
 
-# --- шаг 2: язык ---
+# --- шаг 2: тема (v1.4.18: после языка) ---
 w._next(); root.update()
 check("шаг 2 активен", w.step == 1)
+check("v1.4.18: шаг 2 в сайдбаре подсвечен", w.step == 1)
 check("Назад доступна", str(w.btn_back.cget("state")) == "normal")
 w._lang_click("en")(None); root.update()
 check("язык переключился", w.lang == "en")
 check("кнопки стали EN", w.btn_next.cget("text") == "Next →", w.btn_next.cget("text"))
 check("заголовок шага EN", w._t2_head.cget("text") == "Choose interface language",
       w._t2_head.cget("text"))
-check("названия шагов EN в сайдбаре", w.step_rows[0][1].cget("text") == "Appearance",
+check("названия шагов EN в сайдбаре (v1.4.18: язык первым)",
+      w.step_rows[0][1].cget("text") == "Language",
       w.step_rows[0][1].cget("text"))
 w._lang_click("ru")(None); root.update()
 check("обратно на RU", w.btn_next.cget("text") == "Далее →")

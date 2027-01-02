@@ -166,7 +166,7 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-VERSION = "1.4.18"
+VERSION = "1.4.19"
 
 # Список источников (v1.3.20): (display_name, source_key, badge_короткий).
 # Один реестр вместо повторяющихся кортежей — новый источник дописывается
@@ -449,6 +449,11 @@ I18N = {
         "repeat_on": "🔁 Повтор трека включён",
         "repeat_off": "Повтор трека выключен",
         "no_results": "Ничего не найдено: {}",
+        # v1.4.19: режим «Обложки» в поиске + пустое состояние
+        "view_grid": "Обложки",
+        "view_list": "Список",
+        "tooltip_view_grid": "Поиск: вид обложками или списком",
+        "search_empty_hint": "Введите запрос и нажмите Enter — треки появятся здесь",
         "settings_title": "Настройки",
         "settings_queue": "Очередь и воспроизведение",
         "set_loop": "Зацикливать список по кругу",
@@ -847,6 +852,11 @@ I18N = {
         "repeat_on": "Track repeat ON",
         "repeat_off": "Track repeat OFF",
         "no_results": "Nothing found: {}",
+        # v1.4.19: cover grid in search + empty state
+        "view_grid": "Covers",
+        "view_list": "List",
+        "tooltip_view_grid": "Search: covers or list view",
+        "search_empty_hint": "Type a query and press Enter — tracks appear here",
         "settings_title": "Settings",
         "settings_queue": "Queue & playback",
         "set_loop": "Loop the list",
@@ -2724,6 +2734,59 @@ class LRed:
         # Тултип строки: «Альбом • Год • Жанр» — то, что источник уже отдал при поиске
         self._bind_row_tooltips(self.tree, lambda: self.current_results)
 
+        # ===== v1.4.19: режим «Обложки» — сетка карточек с обложками =====
+        # Тумблер в панели поиска: «Список» (дерево) <-> «Обложки» (сетка),
+        # выбор сохраняется в config.ui.search_view. Сетка — альтернативный
+        # вид ТОЙ ЖЕ выдачи current_results: клик выбирает, двойной — играет,
+        # ПКМ — то же меню, что у списка (синхронизация selection дерева).
+        # Обложки грузятся в фоне из кэша обложек (_resolve_cover_path),
+        # миниатюры 128px кэшируются по ключу трека (капа 240, low-end ОЗУ).
+        self.search_list_frame = list_frame
+        self.view_btn = self._make_fa_btn(top, "", self._toggle_search_view,
+                                          icon="grid", isize=18, padx=8, pady=5)
+        self.view_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self._add_tooltip(self.view_btn, "tooltip_view_grid")
+
+        self.search_grid_frame = self._reg(tk.Frame(search_tab, bg=COLORS["bg_secondary"]),
+                                           bg="bg_secondary")
+        # не упакована: показывается тумблером (_apply_search_view)
+        self._grid_canvas = tk.Canvas(self.search_grid_frame, bg=COLORS["bg_secondary"],
+                                      highlightthickness=0, bd=0)
+        gsb = ttk.Scrollbar(self.search_grid_frame, orient=tk.VERTICAL,
+                            command=self._grid_canvas.yview, style="Custom.Vertical.TScrollbar")
+        self._grid_canvas.configure(yscrollcommand=gsb.set)
+        self._grid_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        gsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self._grid_inner = tk.Frame(self._grid_canvas, bg=COLORS["bg_secondary"])
+        self._grid_canvas.create_window((0, 0), window=self._grid_inner, anchor="nw", tags="inner")
+        self._grid_inner.bind("<Configure>", lambda _e: self._grid_canvas.configure(
+            scrollregion=self._grid_canvas.bbox("all")))
+        self._grid_canvas.bind("<Configure>", lambda _e: self._grid_layout())
+        self._grid_cards = {}
+        self._grid_photos = {}
+        self._grid_sel = None
+        self._grid_gen = 0
+        self._grid_empty = self._reg(tk.Label(self._grid_inner, text="",
+                                              bg=COLORS["bg_secondary"],
+                                              fg=COLORS["fg_secondary"],
+                                              font=ui_font(10)),
+                                     bg="bg_secondary", fg="fg_secondary")
+        # пустое состояние списка: подсказка поверх пустого дерева
+        self._list_empty = self._reg(tk.Label(list_frame, text="",
+                                              bg=COLORS["bg_secondary"],
+                                              fg=COLORS["fg_secondary"],
+                                              font=ui_font(10)),
+                                     bg="bg_secondary", fg="fg_secondary")
+        self._grid_canvas.bind("<MouseWheel>", self._grid_wheel_handler, add="+")
+        self._grid_canvas.bind("<Button-4>", self._grid_wheel_handler, add="+")
+        self._grid_canvas.bind("<Button-5>", self._grid_wheel_handler, add="+")
+        self._theme_ui_hooks.append(self._grid_retheme)
+        self._search_view = (self.config.get("ui", {}) or {}).get("search_view")
+        if self._search_view not in ("list", "grid"):
+            self._search_view = "list"
+        self._apply_search_view(save=False)
+        self._update_search_empty()
+
         # ===== FAVORITES TAB =====
         fav_tab = ttk.Frame(self.root, style="Bg.TFrame")
         self.notebook.add(fav_tab, **self._tab_add_kw("fav"))
@@ -3677,6 +3740,8 @@ class LRed:
         q = self.search_var.get().strip()
         if len(q) >= 3 and q != self._last_placeholder:
             self._search_after_id = self.root.after(600, self.do_search)
+        # v1.4.19: подсказка пустого поиска гаснет, как только начали печатать
+        self._update_search_empty()
 
     def _on_source_change(self, event=None):
         """Рамка поля поиска подсвечивается ФИРМЕННЫМ цветом сервиса —
@@ -3901,6 +3966,11 @@ class LRed:
         # v1.3.32: панель Очереди (Nuclear) перерисовывается вместе с подсветкой —
         # единая точка «список/позиция изменились»
         self._refresh_queue_panel()
+        # v1.4.19: обводка играющего в сетке обложек
+        try:
+            self._grid_refresh_rings()
+        except Exception:
+            pass
 
     def clear_favorites(self):
         if not self.fav_mgr.get_all():
@@ -5712,6 +5782,12 @@ class LRed:
         else:
             self.status_label.configure(text=self.t("no_results", src))
         self._highlight_playing()
+        # v1.4.19: вид «Обложки» перестраивается под новую выдачу;
+        # подсказка пустого поиска гаснет, когда появились строки
+        if self._search_view == "grid":
+            self._rebuild_grid()
+        else:
+            self._update_search_empty()
         log_info(f"Results: {len(results)} from {src}")
 
     def _on_track_double_click(self, event=None):
@@ -5722,6 +5798,317 @@ class LRed:
         self.playlist_context = "search"
         self._failed_keys.clear()
         self.play_track(idx)
+
+    # ============================================================
+    # v1.4.19: ПОИСК ВИДОМ «ОБЛОЖКИ» — сетка карточек + пустое состояние
+    # ============================================================
+    def _toggle_search_view(self):
+        self._search_view = "grid" if self._search_view == "list" else "list"
+        self._apply_search_view(save=True)
+
+    def _apply_search_view(self, save=False):
+        """Показывает выбранный вид выдачи: список (дерево) или сетку
+        обложек. Иконка тумблера показывает вид, в который ПЕРЕЙДЁТ клик."""
+        grid = self._search_view == "grid"
+        try:
+            if grid:
+                self.search_list_frame.pack_forget()
+                self.search_grid_frame.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 6))
+                self._rebuild_grid()
+            else:
+                self.search_grid_frame.pack_forget()
+                self.search_list_frame.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 6))
+        except tk.TclError:
+            pass
+        icon = "list" if grid else "grid"
+        img = vector_photo(self.root, icon, 18, COLORS["fg"])
+        if img is not None:
+            try:
+                self.view_btn.configure(image=img)
+                self.view_btn._vec_img = img
+                self.view_btn._vec_name = icon
+            except tk.TclError:
+                pass
+        if save:
+            self.config.setdefault("ui", {})["search_view"] = self._search_view
+            save_config(self.config)
+        self._update_search_empty()
+
+    def _grid_wheel_handler(self, event):
+        delta = getattr(event, "delta", 0) or 0
+        if getattr(event, "num", None) == 4 or delta > 0:
+            self._grid_canvas.yview_scroll(-2, "units")
+        elif getattr(event, "num", None) == 5 or delta < 0:
+            self._grid_canvas.yview_scroll(2, "units")
+        return "break"
+
+    def _rebuild_grid(self):
+        """Перестраивает сетку карточек из current_results (вид «Обложки»).
+        Поколение _grid_gen инвалидирует устаревшие загрузки обложек."""
+        self._grid_gen += 1
+        gen = self._grid_gen
+        self._grid_sel = None
+        for w in list(self._grid_inner.winfo_children()):
+            if w is not self._grid_empty:
+                try:
+                    w.destroy()
+                except tk.TclError:
+                    pass
+        self._grid_cards = {}
+        results = self.current_results or []
+        for i, t in enumerate(results):
+            self._grid_make_card(i, t)
+        self._grid_layout()
+        self._grid_load_covers(gen)
+        self._update_search_empty()
+
+    def _grid_make_card(self, idx, track):
+        # высота карточки определяется содержимым (обложка + подписи):
+        # pack_propagate(False) без height схлопывал карточку в полоску
+        card = tk.Frame(self._grid_inner, bg=COLORS["bg"],
+                        highlightthickness=2, highlightbackground=COLORS["border"],
+                        highlightcolor=COLORS["border"], cursor="hand2")
+        cover = tk.Label(card, bg=COLORS["bg_tertiary"], text="♪",
+                         fg=COLORS["fg_secondary"], font=ui_font(22),
+                         width=128, height=128)
+        cover.pack(padx=8, pady=(8, 4))
+        tl = tk.Label(card, text=str(track.get("title") or "")[:80], bg=COLORS["bg"],
+                      fg=COLORS["fg"], font=ui_font(8, "bold"),
+                      wraplength=140, justify=tk.LEFT, anchor="w")
+        tl.pack(fill=tk.X, padx=8)
+        al = tk.Label(card, text=str(track.get("artist") or "")[:40], bg=COLORS["bg"],
+                      fg=COLORS["fg_secondary"], font=ui_font(8), anchor="w")
+        al.pack(fill=tk.X, padx=8, pady=(0, 6))
+        card.bind("<Button-1>", self._grid_click(idx))
+        card.bind("<Double-1>", lambda _e, i=idx: self._grid_play(i))
+        card.bind("<Button-3>", self._grid_context(idx))
+        card.bind("<Enter>", lambda _e, i=idx: self._grid_hover(i, True))
+        card.bind("<Leave>", lambda _e, i=idx: self._grid_hover(i, False))
+        # колесо на карточке и её детях тоже крутит холст
+        for w in (card, cover, tl, al):
+            w.bind("<MouseWheel>", self._grid_wheel_handler, add="+")
+            w.bind("<Button-4>", self._grid_wheel_handler, add="+")
+            w.bind("<Button-5>", self._grid_wheel_handler, add="+")
+        card._cover = cover
+        card._title_lbl = tl
+        card._artist_lbl = al
+        self._grid_cards[idx] = card
+
+    def _grid_layout(self):
+        """Раскладка карточек по колонкам: сколько влезает по ширине холста."""
+        try:
+            cw = self._grid_canvas.winfo_width()
+        except tk.TclError:
+            return
+        cols = max(3, min(8, cw // 164))
+        for i, card in self._grid_cards.items():
+            r, c = divmod(i, cols)
+            card.grid(row=r, column=c, padx=6, pady=6)
+        try:
+            self._grid_canvas.configure(scrollregion=self._grid_canvas.bbox("all"))
+        except tk.TclError:
+            pass
+
+    def _grid_ring(self, idx):
+        """Обводка карточки: играющий трек — акцент, выбранная — светлый
+        нейтраль, остальные — border (как у карточек тем в мастере)."""
+        card = self._grid_cards.get(idx)
+        results = self.current_results or []
+        if card is None or not (0 <= idx < len(results)):
+            return
+        playing_key = None
+        if self.player.is_playing and 0 <= self.current_track_idx < len(results):
+            playing_key = self._track_key(results[self.current_track_idx])
+        if playing_key is not None and \
+                self._track_key_of_item(results[idx]) == playing_key:
+            ring = COLORS["accent"]
+        elif idx == self._grid_sel:
+            ring = COLORS["fg_secondary"]
+        else:
+            ring = COLORS["border"]
+        try:
+            card.configure(highlightbackground=ring, highlightcolor=ring)
+        except tk.TclError:
+            pass
+
+    def _grid_refresh_rings(self):
+        if self._search_view == "grid":
+            for idx in list(self._grid_cards):
+                self._grid_ring(idx)
+
+    def _grid_click(self, idx):
+        def handler(_e):
+            old = self._grid_sel
+            self._grid_sel = idx
+            if old is not None and old != idx:
+                self._grid_ring(old)
+            self._grid_ring(idx)
+            # синхронизация с деревом: ПКМ-действия читают selection дерева
+            items = self.tree.get_children()
+            if 0 <= idx < len(items):
+                try:
+                    self.tree.selection_set(items[idx])
+                except tk.TclError:
+                    pass
+            return "break"
+        return handler
+
+    def _grid_hover(self, idx, on):
+        if idx == self._grid_sel:
+            return
+        card = self._grid_cards.get(idx)
+        if card is None:
+            return
+        ring = COLORS["fg_secondary"] if on else COLORS["border"]
+        try:
+            card.configure(highlightbackground=ring, highlightcolor=ring)
+        except tk.TclError:
+            pass
+
+    def _grid_play(self, idx):
+        if not (0 <= idx < len(self.current_results or [])):
+            return
+        self.playlist_context = "search"
+        self._failed_keys.clear()
+        self.play_track(idx)
+
+    def _grid_context(self, idx):
+        """ПКМ по карточке: то же меню, что у списка (действия читают
+        selection дерева — карточка его синхронизирует кликом)."""
+        def handler(e):
+            self._grid_click(idx)(None)
+            if 0 <= idx < len(self.current_results or []):
+                track = self.current_results[idx]
+                self._ctx_last_track = track
+                if self.fav_mgr.is_favorite(track):
+                    self.search_context.entryconfigure(0, label=self.t("context_remove"))
+                else:
+                    self.search_context.entryconfigure(0, label=self.t("context_add"))
+                try:
+                    self.search_context.tk_popup(e.x_root, e.y_root)
+                finally:
+                    self.search_context.grab_release()
+            return "break"
+        return handler
+
+    def _grid_load_covers(self, gen):
+        """Фоновая загрузка обложек сетки: до 3 воркеров; PIL-миниатюры
+        готовятся в воркере, tk.PhotoImage создаётся ТОЛЬКО в главном
+        потоке (Tk-изображения нельзя создавать из других потоков).
+        Кэш миниатюр по ключу трека; устаревшая сетка игнорируется по gen."""
+        results = self.current_results or []
+        todo = [i for i, t in enumerate(results) if t.get("artwork_url")]
+        if not todo:
+            return
+        pending = list(todo)
+
+        def worker():
+            while pending:
+                try:
+                    i = pending.pop(0)
+                except IndexError:
+                    return
+                if gen != self._grid_gen:
+                    return
+                tr = results[i]
+                key = self._track_key(tr)
+                photo = self._grid_photos.get(key)
+                if photo is not None:
+                    self._ui(lambda i=i, p=photo: self._grid_set_cover(i, p, gen))
+                    continue
+                path = self._resolve_cover_path(tr)
+                if not path:
+                    continue
+                try:
+                    img = Image.open(path).convert("RGB")
+                    img.thumbnail((128, 128), Image.LANCZOS)
+                except Exception as e:
+                    log_error("Grid cover", e)
+                    continue
+                self._ui(lambda i=i, im=img, k=key: self._grid_store_photo(i, im, k, gen))
+
+        for _ in range(min(3, len(todo))):
+            threading.Thread(target=worker, daemon=True).start()
+
+    def _grid_store_photo(self, idx, img, key, gen):
+        """Главный поток: PhotoImage из PIL-миниатюры + кэш (капа 240)."""
+        if gen != self._grid_gen:
+            return
+        try:
+            photo = ImageTk.PhotoImage(img, master=self.root)
+        except Exception as e:
+            log_error("Grid photo", e)
+            return
+        self._grid_photos[key] = photo
+        if len(self._grid_photos) > 240:
+            for k in list(self._grid_photos)[:60]:
+                self._grid_photos.pop(k, None)
+        self._grid_set_cover(idx, photo, gen)
+
+    def _grid_set_cover(self, idx, photo, gen):
+        if gen != self._grid_gen:
+            return
+        card = self._grid_cards.get(idx)
+        if card is None:
+            return
+        try:
+            card._cover.configure(image=photo, text="")
+            card._cover._photo_ref = photo   # держим ссылку (GC Tk-изображений)
+        except tk.TclError:
+            pass
+
+    def _grid_retheme(self):
+        """Перекраска сетки при смене темы (хук _theme_ui_hooks)."""
+        try:
+            self._grid_canvas.configure(bg=COLORS["bg_secondary"])
+            self._grid_inner.configure(bg=COLORS["bg_secondary"])
+            self._grid_empty.configure(bg=COLORS["bg_secondary"],
+                                       fg=COLORS["fg_secondary"])
+            self._list_empty.configure(bg=COLORS["bg_secondary"],
+                                       fg=COLORS["fg_secondary"])
+        except tk.TclError:
+            pass
+        for idx, card in list(self._grid_cards.items()):
+            try:
+                card.configure(bg=COLORS["bg"])
+                card._cover.configure(bg=COLORS["bg_tertiary"],
+                                      fg=COLORS["fg_secondary"])
+                card._title_lbl.configure(bg=COLORS["bg"], fg=COLORS["fg"])
+                card._artist_lbl.configure(bg=COLORS["bg"],
+                                           fg=COLORS["fg_secondary"])
+            except (tk.TclError, AttributeError):
+                continue
+            self._grid_ring(idx)
+
+    def _update_search_empty(self):
+        """Подсказка пустого поиска: «Введите запрос…», пока нет ни выдачи,
+        ни текста запроса. Работает и для списка (оверлей поверх дерева),
+        и для сетки (строка в холсте)."""
+        # во время построения UI трейс search_var срабатывает раньше
+        # создания дерева — просто ждём готовности виджетов
+        if not (hasattr(self, "tree") and hasattr(self, "_list_empty")):
+            return
+        try:
+            has_rows = bool(self.tree.get_children())
+            q = (self.search_var.get() or "").strip()
+            idle = (not has_rows) and q in ("", self._last_placeholder)
+            if self._search_view == "grid":
+                self._list_empty.place_forget()
+                if idle:
+                    self._grid_empty.configure(text=self.t("search_empty_hint"))
+                    self._grid_empty.grid(row=0, column=0, columnspan=6,
+                                          padx=20, pady=60)
+                else:
+                    self._grid_empty.grid_forget()
+            else:
+                self._grid_empty.grid_forget()
+                if idle:
+                    self._list_empty.configure(text=self.t("search_empty_hint"))
+                    self._list_empty.place(relx=0.5, rely=0.4, anchor=tk.CENTER)
+                else:
+                    self._list_empty.place_forget()
+        except tk.TclError:
+            pass
 
     # ============================================================
     # PLAYBACK — В ОТДЕЛЬНОМ ПОТОКЕ

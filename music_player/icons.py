@@ -609,6 +609,22 @@ def _vec_clock(d, col):
     _ln(d, [(12, 12.2), (16.0, 14.4)], 2.0, col)
 
 
+def _vec_grid(d, col):
+    """2x2 карточки-обложки (режим «Обложки» в поиске, v1.4.19)."""
+    for x0, y0 in ((4.0, 4.0), (13.0, 4.0), (4.0, 13.0), (13.0, 13.0)):
+        d.rounded_rectangle([x0 * _VEC_K, y0 * _VEC_K, (x0 + 7.0) * _VEC_K,
+                             (y0 + 7.0) * _VEC_K],
+                            radius=1.4 * _VEC_K, outline=col,
+                            width=max(1, round(1.8 * _VEC_K)))
+
+
+def _vec_list(d, col):
+    """Три строки списка (режим «Список» в поиске, v1.4.19)."""
+    for y in (6.2, 12.0, 17.8):
+        _dot(d, 5.2, y, 1.3, col)
+        _ln(d, [(9.0, y), (19.4, y)], 2.0, col)
+
+
 # ------------------------------------------------------------------
 # v1.4.3: векторные флаги языков — последние юникод-эмодзи в UI.
 # На системах без флаг-шрифтов кнопки RU/US были пустыми боксами
@@ -668,7 +684,7 @@ _VEC_DRAW = {
     "library": _vec_library, "playlist": _vec_playlist,
     "speed": _vec_speed, "heart": _vec_heart, "star": _vec_star,
     "clock": _vec_clock, "flag_ru": _vec_flag_ru, "flag_us": _vec_flag_us,
-    "download": _vec_download,
+    "download": _vec_download, "grid": _vec_grid, "list": _vec_list,
 }
 
 

@@ -106,6 +106,7 @@ jobs:
             test_cover_session.py \
             test_power_safety.py \
             test_profiles_meta.py \
+            test_search_grid.py \
             smoke_picker.py \
             smoke_lyrics.py \
           ; do
